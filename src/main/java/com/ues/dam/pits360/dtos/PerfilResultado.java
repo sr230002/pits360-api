@@ -1,4 +1,4 @@
-package com.ues.dam.integration.firebase.dto;
+package com.ues.dam.pits360.dtos;
 
 import com.ues.dam.pits360.entities.Usuario;
 

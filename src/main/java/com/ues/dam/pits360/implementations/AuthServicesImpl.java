@@ -3,7 +3,6 @@ package com.ues.dam.pits360.implementations;
 import java.util.Map;
 import java.util.UUID;
 
-import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -36,7 +35,6 @@ import lombok.extern.slf4j.Slf4j;
  */
 @Slf4j
 @Service
-@Profile("jpa")
 @RequiredArgsConstructor
 public class AuthServicesImpl implements AuthServices {
 
@@ -77,6 +75,7 @@ public class AuthServicesImpl implements AuthServices {
 				.email(email)
 				.passwordHash(passwordEncoder.encode(dto.getPassword()))
 				.rol(ROL_DEFAULT)
+				.telefono(dto.getTelefono() == null || dto.getTelefono().isBlank() ? null : dto.getTelefono().trim())
 				.build();
 
 		Usuario saved = usuarioRepository.save(entity);

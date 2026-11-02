@@ -1,63 +1,46 @@
-package com.ues.dam.integration.firebase.service;
+package com.ues.dam.pits360.implementations;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
-import com.google.cloud.firestore.Firestore;
-import com.ues.dam.integration.firebase.config.FirestoreCollections;
-import com.ues.dam.integration.firebase.dto.PerfilRequest;
-import com.ues.dam.integration.firebase.dto.PerfilResultado;
-import com.ues.dam.integration.firebase.repository.FirestoreRepository;
+import com.ues.dam.pits360.dtos.PerfilRequest;
+import com.ues.dam.pits360.dtos.PerfilResultado;
 import com.ues.dam.pits360.entities.Usuario;
 import com.ues.dam.pits360.exceptions.ApiException;
+import com.ues.dam.pits360.repositories.UsuarioRepository;
+import com.ues.dam.pits360.services.PerfilServices;
 import com.ues.dam.pits360.utilities.JwtUtil;
 
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 /**
- * Actualización del perfil sobre la colección {@code usuarios} de Firestore.
+ * Actualización del perfil sobre la tabla {@code usuarios} de PostgreSQL (Neon).
  *
  * <p>
  * Solo cambia lo que llega informado: nombre, teléfono, ciudad, foto, correo
  * y/o contraseña. La contraseña actual se verifica siempre contra el hash
  * BCrypt guardado (401 si no coincide) y la nueva se valida contra la política
  * de contraseñas (400) antes de hashearse. Si el correo cambia se comprueba
- * que ningún otro documento lo use (409) y se emite un token nuevo para el
+ * que ningún otro usuario lo use (409) y se emite un token nuevo para el
  * correo nuevo. El hash nunca sale del servicio.
  */
 @Slf4j
 @Service
-@Profile("!jpa")
-public class FirestorePerfilServices implements PerfilServices {
+@RequiredArgsConstructor
+public class PerfilServicesImpl implements PerfilServices {
 
 	private static final int MIN_PASSWORD_LENGTH = 8;
 
-	private final FirestoreRepository<Usuario> repo;
+	private final UsuarioRepository usuarioRepository;
 	private final PasswordEncoder passwordEncoder;
 	private final JwtUtil jwtUtil;
-
-	/** Constructor de Spring: arma el repositorio con el cliente de Firestore. */
-	@Autowired
-	public FirestorePerfilServices(Firestore db, PasswordEncoder passwordEncoder, JwtUtil jwtUtil) {
-		this(new FirestoreRepository<Usuario>(db, FirestoreCollections.USUARIOS, Usuario.class, Usuario::getId,
-				Usuario::setId), passwordEncoder, jwtUtil);
-	}
-
-	/** Constructor de test: permite inyectar un doble del repositorio. */
-	public FirestorePerfilServices(FirestoreRepository<Usuario> repo, PasswordEncoder passwordEncoder,
-			JwtUtil jwtUtil) {
-		this.repo = repo;
-		this.passwordEncoder = passwordEncoder;
-		this.jwtUtil = jwtUtil;
-	}
 
 	@Override
 	public PerfilResultado actualizar(String email, PerfilRequest request) {
 		String correo = normalizeEmail(email);
-		Usuario usuario = repo.findBy("email", correo).stream().findFirst()
+		Usuario usuario = usuarioRepository.findByEmail(correo)
 				.orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Usuario no encontrado: " + correo));
 
 		// La contraseña actual solo se exige cuando se va a cambiar la contraseña.
@@ -84,7 +67,7 @@ public class FirestorePerfilServices implements PerfilServices {
 		if (informado(request.getEmail())) {
 			String nuevo = normalizeEmail(request.getEmail());
 			if (!nuevo.equals(correo)) {
-				if (!repo.findBy("email", nuevo).isEmpty()) {
+				if (usuarioRepository.existsByEmail(nuevo)) {
 					throw new ApiException(HttpStatus.CONFLICT, "El correo ya está registrado");
 				}
 				usuario.setEmail(nuevo);
@@ -101,8 +84,8 @@ public class FirestorePerfilServices implements PerfilServices {
 			usuario.setPasswordHash(passwordEncoder.encode(nueva));
 		}
 
-		Usuario saved = repo.save(usuario);
-		log.info("Perfil actualizado en Firestore: {}", saved.getEmail());
+		Usuario saved = usuarioRepository.save(usuario);
+		log.info("Perfil actualizado en Neon: {}", saved.getEmail());
 		return new PerfilResultado(saved, tokenNuevo);
 	}
 

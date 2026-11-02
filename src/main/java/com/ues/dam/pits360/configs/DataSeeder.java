@@ -16,7 +16,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
-import org.springframework.context.annotation.Profile;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 
@@ -27,7 +26,6 @@ import java.util.List;
  * Ids UUID fijos hardcodeados para smoke test reproducible.
  */
 @Component
-@Profile("jpa")
 @RequiredArgsConstructor
 @Slf4j
 public class DataSeeder implements ApplicationRunner {
@@ -74,9 +72,11 @@ public class DataSeeder implements ApplicationRunner {
 
         tallerRepository.saveAll(List.of(
                 Taller.builder().id(TALLER_1).nombre("AutoCentro Pits Santa Ana")
-                        .direccion("Av. Las Palmas 15, Santa Ana").telefono("7889-1234").rating(4.6).build(),
+                        .direccion("Av. Las Palmas 15, Santa Ana").telefono("7889-1234").rating(4.6)
+                        .latitud(13.9942).longitud(-89.5597).build(),
                 Taller.builder().id(TALLER_2).nombre("Mecanica Rumen Palmar")
-                        .direccion("Calle Los Naranjos 42, Metapan").telefono("7122-5678").rating(4.8).build()));
+                        .direccion("Calle Los Naranjos 42, Metapan").telefono("7122-5678").rating(4.8)
+                        .latitud(14.3320).longitud(-89.4430).build()));
 
         servicioRepository.saveAll(List.of(
                 Servicio.builder().id(SERV_1).nombre("Cambio de aceite y filtros")

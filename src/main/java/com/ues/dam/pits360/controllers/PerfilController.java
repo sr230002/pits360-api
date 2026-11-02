@@ -1,4 +1,4 @@
-package com.ues.dam.integration.firebase.controller;
+package com.ues.dam.pits360.controllers;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -12,12 +12,12 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import com.ues.dam.integration.firebase.dto.PerfilRequest;
-import com.ues.dam.integration.firebase.dto.PerfilResultado;
-import com.ues.dam.integration.firebase.service.PerfilServices;
 import com.ues.dam.pits360.dtos.ApiResponse;
+import com.ues.dam.pits360.dtos.PerfilRequest;
+import com.ues.dam.pits360.dtos.PerfilResultado;
 import com.ues.dam.pits360.entities.Usuario;
 import com.ues.dam.pits360.exceptions.ApiException;
+import com.ues.dam.pits360.services.PerfilServices;
 
 import lombok.RequiredArgsConstructor;
 

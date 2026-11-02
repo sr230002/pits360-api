@@ -10,14 +10,17 @@ spring:
     restart:
       enabled: true
       additional-paths: src/main/java,src/main/resources
-  autoconfigure:
-    # Por defecto la API NO usa Postgres: el stack JPA queda apagado y solo
-    # viven los servicios Firestore. Con el perfil `jpa` se reactiva (ver
-    # application-jpa.yml, que limpia esta lista).
-    exclude:
-      - org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
-      - org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration
-      - org.springframework.boot.data.jpa.autoconfigure.DataJpaRepositoriesAutoConfiguration
+  datasource:
+    url: ${SPRING_DATASOURCE_URL}
+    username: ${SPRING_DATASOURCE_USERNAME}
+    password: ${SPRING_DATASOURCE_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+    show-sql: false
+    database-platform: org.hibernate.dialect.PostgreSQLDialect
   servlet:
     multipart:
       max-file-size: 6MB
@@ -45,7 +48,6 @@ logging:
   level:
     root: INFO
     com.ues.dam: INFO
-    com.ues.dam.integration.firebase: INFO
     org.springframework.security: WARN
     org.springframework.web: WARN
     org.springframework.boot.StartupInfoLogger: INFO
