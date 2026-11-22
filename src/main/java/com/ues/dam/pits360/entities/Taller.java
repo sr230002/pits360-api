@@ -61,4 +61,21 @@ public class Taller {
 	@DecimalMin(value = "-180.0", groups = {OnCreate.class, OnUpdate.class})
 	@DecimalMax(value = "180.0", groups = {OnCreate.class, OnUpdate.class})
 	private Double longitud;
+
+	/** URL de la foto del taller (Cloudinary); opcional. */
+	@Column(name = "foto_url", length = 512)
+	private String fotoUrl;
+
+	/** Descripción larga del taller; opcional. */
+	@Column(columnDefinition = "text")
+	private String descripcion;
+
+	/** Ciudad del taller; la usa el filtro del directorio. */
+	@Column(length = 120)
+	private String ciudad;
+
+	/** Marca de visible en el catálogo; por defecto activo. */
+	@Column(nullable = false)
+	@Builder.Default
+	private Boolean activo = Boolean.TRUE;
 }

@@ -2,6 +2,8 @@ package com.ues.dam.pits360.services;
 
 import java.util.List;
 
+import org.springframework.web.multipart.MultipartFile;
+
 import com.ues.dam.pits360.entities.Servicio;
 
 /**
@@ -39,6 +41,14 @@ public interface ServiciosServices {
 	 * @throws com.ues.dam.pits360.exceptions.ApiException 404 si no existe
 	 */
 	Servicio update(String id, Servicio servicio);
+
+	/**
+	 * Sube la foto del servicio a Cloudinary y guarda su URL en {@code fotoUrl}.
+	 *
+	 * @throws com.ues.dam.pits360.exceptions.ApiException 400 si el archivo no
+	 *         es una imagen válida de hasta 5 MB, 404 si el servicio no existe
+	 */
+	Servicio subirFoto(String id, MultipartFile file);
 
 	/**
 	 * Elimina un servicio.

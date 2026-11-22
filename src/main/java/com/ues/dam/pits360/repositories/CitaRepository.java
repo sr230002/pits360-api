@@ -12,4 +12,10 @@ import com.ues.dam.pits360.entities.Cita;
 public interface CitaRepository extends JpaRepository<Cita, String> {
 
 	List<Cita> findByEstado(String estado);
+
+	/** Lista las citas del cliente. */
+	List<Cita> findByUsuarioId(String usuarioId);
+
+	/** Lista las citas del taller en una fecha {@code yyyy-MM-dd}. */
+	List<Cita> findByTallerIdAndFecha(String tallerId, String fecha);
 }

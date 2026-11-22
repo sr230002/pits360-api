@@ -50,4 +50,12 @@ public class Cita {
 
 	@NotBlank(groups = {OnCreate.class, OnUpdate.class})
 	private String tallerId;
+
+	/** Cliente que reservó la cita; opcional mientras haya filas legacy. */
+	@Column(name = "usuario_id", length = 36)
+	private String usuarioId;
+
+	/** Servicio reservado; opcional mientras haya filas legacy. */
+	@Column(name = "servicio_id", length = 36)
+	private String servicioId;
 }

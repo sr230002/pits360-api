@@ -2,6 +2,8 @@ package com.ues.dam.pits360.services;
 
 import java.util.List;
 
+import org.springframework.web.multipart.MultipartFile;
+
 import com.ues.dam.pits360.entities.Taller;
 
 /**
@@ -39,6 +41,14 @@ public interface TalleresServices {
 	 * @throws com.ues.dam.pits360.exceptions.ApiException 404 si no existe
 	 */
 	Taller update(String id, Taller taller);
+
+	/**
+	 * Sube la foto del taller a Cloudinary y guarda su URL en {@code fotoUrl}.
+	 *
+	 * @throws com.ues.dam.pits360.exceptions.ApiException 400 si el archivo no
+	 *         es una imagen válida de hasta 5 MB, 404 si el taller no existe
+	 */
+	Taller subirFoto(String id, MultipartFile file);
 
 	/**
 	 * Elimina un taller.

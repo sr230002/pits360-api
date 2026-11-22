@@ -1,6 +1,7 @@
 package com.ues.dam.pits360.utilities;
 
 import java.io.IOException;
+import java.util.HashMap;
 import java.util.Map;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -31,6 +32,12 @@ import lombok.extern.slf4j.Slf4j;
 @Service
 public class CloudinaryService {
 
+	/** Optimización de entrega: formato y calidad automáticos, ancho máximo 1200. */
+	private static final String TRANSFORMACION_OPTIMIZADA = "f_auto,q_auto,w_1200,c_limit";
+
+	/** Segmento de la URL de entrega donde se inyecta la transformación. */
+	private static final String SEGMENTO_UPLOAD = "/upload/";
+
 	@Value("${cloudinary.cloud-name}")
 	private String cloudName;
 
@@ -59,13 +66,32 @@ public class CloudinaryService {
 	 * imágenes (los transforma), así que subida y borrado deben ir SIEMPRE
 	 * por el mismo resource_type o el delete no encontraría el asset.
 	 *
+	 * <p>
+	 * Las imágenes se entregan con la transformación
+	 * {@code f_auto,q_auto,w_1200,c_limit}: el SDK no la refleja siempre en
+	 * {@code secure_url}, así que la URL se reconstruye aquí. Los PDF se suben
+	 * sin transformación: el free-tier no entrega PDFs transformados y rompería
+	 * los adjuntos existentes.
+	 *
 	 * @throws ApiException 400 si el archivo es inválido (contenido corrupto
 	 *         o formato que Cloudinary rechaza) y 502 si el almacén falla
 	 */
 	public Map<String, Object> upload(MultipartFile file, String carpeta) {
 		try {
-			return cloudinary.uploader().upload(file.getBytes(), ObjectUtils.asMap(
-					"folder", carpeta, "resource_type", "image"));
+			boolean esPdf = "application/pdf".equalsIgnoreCase(file.getContentType());
+			Map<String, Object> opciones = ObjectUtils.asMap(
+					"folder", carpeta, "resource_type", "image");
+			if (!esPdf) {
+				opciones.put("transformation", TRANSFORMACION_OPTIMIZADA);
+			}
+			Map<String, Object> subido = cloudinary.uploader().upload(file.getBytes(), opciones);
+			Object url = subido.get("secure_url");
+			if (esPdf || !(url instanceof String segura)) {
+				return subido;
+			}
+			Map<String, Object> resultado = new HashMap<>(subido);
+			resultado.put("secure_url", conTransformacion(segura));
+			return resultado;
 		} catch (IOException e) {
 			log.error("Fallo subiendo archivo a Cloudinary (carpeta {}): {}", carpeta, e.getMessage());
 			throw new ApiException(HttpStatus.BAD_GATEWAY,
@@ -82,6 +108,26 @@ public class CloudinaryService {
 			throw new ApiException(HttpStatus.BAD_GATEWAY,
 					"No se pudo subir el archivo al almacenamiento en la nube.");
 		}
+	}
+
+	/**
+	 * Inserta {@code f_auto,q_auto,w_1200,c_limit} justo después de
+	 * {@code /upload/}, haya o no versión ({@code /upload/v123/...}). Si la URL
+	 * ya la lleva, o no es una URL de entrega de Cloudinary, sale intacta.
+	 */
+	static String conTransformacion(String url) {
+		if (url == null) {
+			return null;
+		}
+		int corte = url.indexOf(SEGMENTO_UPLOAD);
+		if (corte < 0) {
+			return url;
+		}
+		int desde = corte + SEGMENTO_UPLOAD.length();
+		if (url.startsWith(TRANSFORMACION_OPTIMIZADA, desde)) {
+			return url;
+		}
+		return url.substring(0, desde) + TRANSFORMACION_OPTIMIZADA + "/" + url.substring(desde);
 	}
 
 	/**

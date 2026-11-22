@@ -53,4 +53,8 @@ public class Vehiculo {
 	@NotNull(groups = {OnCreate.class, OnUpdate.class}, message = "El kilometraje es obligatorio")
 	@Min(value = 0, groups = {OnCreate.class, OnUpdate.class})
 	private Integer kilometraje;
+
+	/** Dueño del vehículo; opcional mientras haya filas legacy. */
+	@Column(name = "usuario_id", length = 36)
+	private String usuarioId;
 }

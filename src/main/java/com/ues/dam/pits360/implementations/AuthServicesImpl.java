@@ -1,5 +1,6 @@
 package com.ues.dam.pits360.implementations;
 
+import java.security.SecureRandom;
 import java.util.Map;
 import java.util.UUID;
 
@@ -9,10 +10,12 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.ues.dam.pits360.dtos.AuthResponse;
 import com.ues.dam.pits360.dtos.LoginRequest;
 import com.ues.dam.pits360.dtos.RegisterDTO;
+import com.ues.dam.pits360.dtos.ResetPasswordResultado;
 import com.ues.dam.pits360.entities.Usuario;
 import com.ues.dam.pits360.exceptions.ApiException;
 import com.ues.dam.pits360.repositories.UsuarioRepository;
@@ -40,6 +43,11 @@ public class AuthServicesImpl implements AuthServices {
 
 	private static final String ROL_DEFAULT = "cliente";
 
+	/** Alfabeto sin caracteres confundibles (I, O, 0, 1). */
+	private static final String LETRAS_TEMPORAL = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+	private static final String DIGITOS_TEMPORAL = "23456789";
+	private static final SecureRandom RANDOM = new SecureRandom();
+
 	private final AuthenticationManager authenticationManager;
 	private final CustomUserDetailServices customUserDetailServices;
 	private final JwtUtil jwtUtil;
@@ -58,8 +66,7 @@ public class AuthServicesImpl implements AuthServices {
 
 		Usuario entity = customUserDetailServices.findByEmail(email);
 		log.info("Login correcto para {}", email);
-		return new AuthResponse(jwtUtil.generateToken(entity.getEmail()),
-				entity.getId(), entity.getNombre(), entity.getEmail(), entity.getRol());
+		return respuesta(jwtUtil.generateToken(entity.getEmail()), entity);
 	}
 
 	@Override
@@ -80,8 +87,7 @@ public class AuthServicesImpl implements AuthServices {
 
 		Usuario saved = usuarioRepository.save(entity);
 		log.info("Usuario registrado: {}", email);
-		return new AuthResponse(jwtUtil.generateToken(saved.getEmail()),
-				saved.getId(), saved.getNombre(), saved.getEmail(), saved.getRol());
+		return respuesta(jwtUtil.generateToken(saved.getEmail()), saved);
 	}
 
 	@Override
@@ -91,8 +97,7 @@ public class AuthServicesImpl implements AuthServices {
 				.orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND,
 						"Usuario no encontrado: " + normalized));
 		log.debug("Perfil obtenido para {}", normalized);
-		return new AuthResponse(null, entity.getId(), entity.getNombre(),
-				entity.getEmail(), entity.getRol());
+		return respuesta(null, entity);
 	}
 
 	@Override
@@ -120,8 +125,49 @@ public class AuthServicesImpl implements AuthServices {
 		return "Sesión cerrada correctamente";
 	}
 
+	@Override
+	public void solicitarReset(String email) {
+		// Endpoint anónimo: sin mailer no hay entrega segura y rotar el hash
+		// ajeno sería un DoS de bloqueo (además de coste BCrypt y enumeración
+		// por timing). No se toca la cuenta; el reset real lo hace un admin.
+		// El email no se loguea (PII).
+		log.info("Solicitud de reset de contraseña recibida (sin cambios)");
+	}
+
+	@Override
+	@Transactional
+	public ResetPasswordResultado resetPasswordAdmin(String usuarioId) {
+		Usuario entity = usuarioRepository.findById(usuarioId)
+				.orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND,
+						"Usuario no encontrado: " + usuarioId));
+		String temporal = passwordTemporal();
+		entity.setPasswordHash(passwordEncoder.encode(temporal));
+		usuarioRepository.save(entity);
+		log.info("Reset manual de contraseña por admin: {}", entity.getEmail());
+		return new ResetPasswordResultado(entity.getEmail(), temporal);
+	}
+
+	/** Clave de un solo uso: letras + dígitos, cumple la política (8+, letra y dígito). */
+	private String passwordTemporal() {
+		StringBuilder sb = new StringBuilder("Pits-");
+		for (int i = 0; i < 4; i++) {
+			sb.append(LETRAS_TEMPORAL.charAt(RANDOM.nextInt(LETRAS_TEMPORAL.length())));
+		}
+		for (int i = 0; i < 2; i++) {
+			sb.append(DIGITOS_TEMPORAL.charAt(RANDOM.nextInt(DIGITOS_TEMPORAL.length())));
+		}
+		return sb.append('!').toString();
+	}
+
 	/** Trim + minúsculas: el email se guarda y se busca normalizado. */
 	private String normalizeEmail(String email) {
 		return email == null ? null : email.trim().toLowerCase();
+	}
+
+	/** AuthResponse con los datos públicos del usuario; {@code token} puede ir null. */
+	private AuthResponse respuesta(String token, Usuario usuario) {
+		return new AuthResponse(token, usuario.getId(), usuario.getNombre(), usuario.getEmail(),
+				usuario.getRol(), usuario.getTelefono(), usuario.getCiudad(),
+				usuario.getFotoUrl(), usuario.getTallerId());
 	}
 }

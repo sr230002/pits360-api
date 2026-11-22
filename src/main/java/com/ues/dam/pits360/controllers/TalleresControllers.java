@@ -2,7 +2,9 @@ package com.ues.dam.pits360.controllers;
 
 import java.util.List;
 
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -11,7 +13,9 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
 import com.ues.dam.pits360.dtos.ApiResponse;
 import com.ues.dam.pits360.entities.Taller;
@@ -32,6 +36,10 @@ import lombok.RequiredArgsConstructor;
  * {@link HandlerResponse}; los errores los traduce
  * {@code GlobalExceptionHandler}. El {@code DELETE} devuelve 200 porque el
  * envelope necesita cuerpo, nunca 204.
+ *
+ * <p>
+ * Las lecturas están abiertas a cualquier usuario autenticado; la escritura
+ * del catálogo es solo de admin.
  */
 @RestController
 @RequestMapping("/talleres")
@@ -54,6 +62,7 @@ public class TalleresControllers {
 
 	/** 201 con el taller creado o 400 si el body no valida. */
 	@PostMapping
+	@PreAuthorize("hasRole('ADMIN')")
 	public ResponseEntity<ApiResponse<Taller>> create(
 			@Validated(OnCreate.class) @RequestBody Taller taller) {
 		return HandlerResponse.created(talleresServices.create(taller),
@@ -62,14 +71,25 @@ public class TalleresControllers {
 
 	/** 200 con el taller actualizado, 404 si no existe o 400 si el body no valida. */
 	@PutMapping("/{id}")
+	@PreAuthorize("hasRole('ADMIN')")
 	public ResponseEntity<ApiResponse<Taller>> update(@PathVariable String id,
 			@Validated(OnUpdate.class) @RequestBody Taller taller) {
 		return HandlerResponse.ok(talleresServices.update(id, taller),
 				"Taller actualizado exitosamente");
 	}
 
+	/** 200 con el taller y su foto nueva, 400 si el archivo no vale, 404 si no existe. */
+	@PostMapping(value = "/{id}/foto", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+	@PreAuthorize("hasRole('ADMIN')")
+	public ResponseEntity<ApiResponse<Taller>> subirFoto(@PathVariable String id,
+			@RequestParam("file") MultipartFile file) {
+		return HandlerResponse.ok(talleresServices.subirFoto(id, file),
+				"Foto del taller actualizada exitosamente");
+	}
+
 	/** 200 con cuerpo o 404 si no existe. */
 	@DeleteMapping("/{id}")
+	@PreAuthorize("hasRole('ADMIN')")
 	public ResponseEntity<ApiResponse<Boolean>> delete(@PathVariable String id) {
 		talleresServices.delete(id);
 		return HandlerResponse.ok(true, "Taller eliminado exitosamente");

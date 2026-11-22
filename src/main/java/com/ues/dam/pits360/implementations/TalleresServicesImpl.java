@@ -1,16 +1,19 @@
 package com.ues.dam.pits360.implementations;
 
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
 import com.ues.dam.pits360.entities.Taller;
 import com.ues.dam.pits360.exceptions.ApiException;
 import com.ues.dam.pits360.repositories.TallerRepository;
 import com.ues.dam.pits360.services.TalleresServices;
+import com.ues.dam.pits360.utilities.CloudinaryService;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -27,7 +30,13 @@ import lombok.extern.slf4j.Slf4j;
 @RequiredArgsConstructor
 public class TalleresServicesImpl implements TalleresServices {
 
+	private static final long MAX_TAMANO_BYTES = 5L * 1024 * 1024;
+	private static final Set<String> CONTENT_TYPES_PERMITIDOS =
+			Set.of("image/jpeg", "image/png", "image/webp");
+	private static final String CARPETA_FOTOS = "pits360/talleres";
+
 	private final TallerRepository tallerRepository;
+	private final CloudinaryService cloudinaryService;
 
 	@Override
 	@Transactional(readOnly = true)
@@ -58,7 +67,33 @@ public class TalleresServicesImpl implements TalleresServices {
 		existing.setDireccion(taller.getDireccion());
 		existing.setTelefono(taller.getTelefono());
 		existing.setRating(taller.getRating());
+		existing.setDescripcion(taller.getDescripcion());
+		existing.setLatitud(taller.getLatitud());
+		existing.setLongitud(taller.getLongitud());
+		// Ciudad opcional: null/vacío = no tocar lo guardado.
+		if (taller.getCiudad() != null && !taller.getCiudad().isBlank()) {
+			existing.setCiudad(taller.getCiudad());
+		}
+		// La baja lógica la manda la app; null = no tocar.
+		if (taller.getActivo() != null) {
+			existing.setActivo(taller.getActivo());
+		}
 		return tallerRepository.save(existing);
+	}
+
+	@Override
+	@Transactional
+	public Taller subirFoto(String id, MultipartFile file) {
+		validarImagen(file);
+		Taller taller = findTaller(id);
+		Object url = cloudinaryService.upload(file, CARPETA_FOTOS).get("secure_url");
+		if (url == null) {
+			throw new ApiException(HttpStatus.BAD_GATEWAY, "La URL de Cloudinary no llegó.");
+		}
+		taller.setFotoUrl(url.toString());
+		Taller saved = tallerRepository.save(taller);
+		log.debug("Foto de taller actualizada: id={}", id);
+		return saved;
 	}
 
 	@Override
@@ -74,5 +109,20 @@ public class TalleresServicesImpl implements TalleresServices {
 		return tallerRepository.findById(id)
 				.orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND,
 						"Taller no encontrado: " + id));
+	}
+
+	/** Archivo no vacío, ≤ 5 MB y content type de imagen permitido. */
+	private void validarImagen(MultipartFile file) {
+		if (file == null || file.isEmpty()) {
+			throw new ApiException(HttpStatus.BAD_REQUEST, "El archivo es obligatorio.");
+		}
+		if (file.getSize() > MAX_TAMANO_BYTES) {
+			throw new ApiException(HttpStatus.BAD_REQUEST, "El archivo supera el máximo de 5 MB.");
+		}
+		String contentType = file.getContentType() == null ? "" : file.getContentType().toLowerCase();
+		if (!CONTENT_TYPES_PERMITIDOS.contains(contentType)) {
+			throw new ApiException(HttpStatus.BAD_REQUEST,
+					"Tipo de archivo no permitido. Solo image/jpeg, image/png e image/webp.");
+		}
 	}
 }

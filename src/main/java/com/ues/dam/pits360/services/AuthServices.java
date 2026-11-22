@@ -5,6 +5,7 @@ import java.util.Map;
 import com.ues.dam.pits360.dtos.AuthResponse;
 import com.ues.dam.pits360.dtos.LoginRequest;
 import com.ues.dam.pits360.dtos.RegisterDTO;
+import com.ues.dam.pits360.dtos.ResetPasswordResultado;
 
 /**
  * Casos de uso de autenticación: login, registro, logout y verificación de
@@ -29,4 +30,20 @@ public interface AuthServices {
 
 	/** Devuelve el perfil del usuario autenticado; el token va null en la respuesta. */
 	AuthResponse me(String email);
+
+	/**
+	 * Endpoint anónimo: responde igual exista o no la cuenta y NO modifica
+	 * estado (ni clave temporal ni hash ni BCrypt). El reset real es el manual
+	 * del admin.
+	 */
+	void solicitarReset(String email);
+
+	/**
+	 * Reset manual invocado por un admin (canal legítimo mientras no hay
+	 * mailer): genera la clave temporal, la guarda hasheada y la devuelve en
+	 * claro para entregarla al usuario.
+	 *
+	 * @throws com.ues.dam.pits360.exceptions.ApiException 404 si el usuario no existe
+	 */
+	ResetPasswordResultado resetPasswordAdmin(String usuarioId);
 }

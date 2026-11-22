@@ -1,7 +1,6 @@
 package com.ues.dam.pits360.configs;
 
 import java.io.IOException;
-import java.util.List;
 
 import io.jsonwebtoken.JwtException;
 import jakarta.servlet.FilterChain;
@@ -16,6 +15,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import com.ues.dam.pits360.dtos.ApiResponse;
+import com.ues.dam.pits360.entities.Usuario;
+import com.ues.dam.pits360.repositories.UsuarioRepository;
 import com.ues.dam.pits360.utilities.JwtUtil;
 
 import lombok.RequiredArgsConstructor;
@@ -49,6 +50,7 @@ public class JwtFilter extends OncePerRequestFilter {
 
 	private final JwtUtil jwtUtil;
 	private final ObjectMapper objectMapper;
+	private final UsuarioRepository usuarioRepository;
 
 	@Override
 	protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
@@ -84,7 +86,16 @@ public class JwtFilter extends OncePerRequestFilter {
 			}
 
 			String email = jwtUtil.extractEmail(token);
-			UsernamePasswordAuthenticationToken auth = new UsernamePasswordAuthenticationToken(email, null, List.of());
+			// El rol no viaja en el token: se relee de la base en cada petición.
+			Usuario usuario = usuarioRepository.findByEmail(email).orElse(null);
+			if (usuario == null) {
+				writeError(request, response, HttpServletResponse.SC_UNAUTHORIZED,
+						"No autenticado: envía un token Bearer válido");
+				return;
+			}
+
+			UsernamePasswordAuthenticationToken auth = new UsernamePasswordAuthenticationToken(email, null,
+					RoleAuthorities.desde(usuario.getRol()));
 			SecurityContextHolder.getContext().setAuthentication(auth);
 		} catch (JwtException e) {
 			log.debug("Token JWT rechazado: {}", e.getMessage());

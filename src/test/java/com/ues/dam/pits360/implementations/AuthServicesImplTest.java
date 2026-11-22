@@ -4,7 +4,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+
+import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -15,11 +19,13 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import com.ues.dam.pits360.dtos.AuthResponse;
 import com.ues.dam.pits360.dtos.LoginRequest;
 import com.ues.dam.pits360.dtos.RegisterDTO;
+import com.ues.dam.pits360.dtos.ResetPasswordResultado;
 import com.ues.dam.pits360.entities.Usuario;
 import com.ues.dam.pits360.exceptions.ApiException;
 import com.ues.dam.pits360.repositories.UsuarioRepository;
@@ -130,5 +136,51 @@ class AuthServicesImplTest {
 		assertThatThrownBy(() -> service.logout("token-malo"))
 				.isInstanceOf(ApiException.class)
 				.satisfies(e -> assertThat(((ApiException) e).getStatus()).isEqualTo(HttpStatus.UNAUTHORIZED));
+	}
+
+	/** Servicio con BCrypt real: aquí importa que el hash guardado verifique. */
+	private AuthServicesImpl serviceConBcryptReal(PasswordEncoder encoder) {
+		return new AuthServicesImpl(authenticationManager, customUserDetailServices, jwtUtil,
+				usuarioRepository, encoder);
+	}
+
+	@Test
+	void forgotPasswordNoTocaLaCuentaNiEjecutaBcrypt() {
+		service.solicitarReset("  Quien@Sea.com ");
+
+		verify(usuarioRepository, never()).findByEmail(anyString());
+		verify(usuarioRepository, never()).save(any(Usuario.class));
+		verify(passwordEncoder, never()).encode(anyString());
+	}
+
+	@Test
+	void resetAdminDevuelveLaClaveYGuardaSuHash() {
+		Usuario usuario = Usuario.builder()
+				.id("id-1")
+				.nombre("Ana")
+				.email("reset@b.com")
+				.passwordHash("hash-viejo")
+				.rol("cliente")
+				.build();
+		when(usuarioRepository.findById("id-1")).thenReturn(Optional.of(usuario));
+		when(usuarioRepository.save(any(Usuario.class))).thenAnswer(inv -> inv.getArgument(0));
+		PasswordEncoder encoder = new BCryptPasswordEncoder();
+
+		ResetPasswordResultado res = serviceConBcryptReal(encoder).resetPasswordAdmin("id-1");
+
+		assertThat(res.email()).isEqualTo("reset@b.com");
+		assertThat(res.passwordTemporal()).hasSizeGreaterThanOrEqualTo(8);
+		assertThat(res.passwordTemporal()).containsPattern("[A-Za-z]").containsPattern("[0-9]");
+		assertThat(encoder.matches(res.passwordTemporal(), usuario.getPasswordHash())).isTrue();
+	}
+
+	@Test
+	void resetAdminDeUsuarioInexistenteLanza404() {
+		when(usuarioRepository.findById("nadie")).thenReturn(Optional.empty());
+
+		assertThatThrownBy(() -> service.resetPasswordAdmin("nadie"))
+				.isInstanceOf(ApiException.class)
+				.satisfies(e -> assertThat(((ApiException) e).getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
+		verify(usuarioRepository, never()).save(any(Usuario.class));
 	}
 }

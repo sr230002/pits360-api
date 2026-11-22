@@ -1,14 +1,20 @@
 package com.ues.dam.pits360.implementations;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.ues.dam.pits360.configs.RoleAuthorities;
+import com.ues.dam.pits360.entities.Orden;
+import com.ues.dam.pits360.entities.Usuario;
 import com.ues.dam.pits360.entities.Vehiculo;
 import com.ues.dam.pits360.exceptions.ApiException;
+import com.ues.dam.pits360.repositories.OrdenRepository;
+import com.ues.dam.pits360.repositories.UsuarioRepository;
 import com.ues.dam.pits360.repositories.VehiculoRepository;
 import com.ues.dam.pits360.services.VehiculosServices;
 
@@ -28,23 +34,52 @@ import lombok.extern.slf4j.Slf4j;
 public class VehiculosServicesImpl implements VehiculosServices {
 
 	private final VehiculoRepository vehiculoRepository;
+	private final UsuarioRepository usuarioRepository;
+	private final OrdenRepository ordenRepository;
 
 	@Override
 	@Transactional(readOnly = true)
-	public List<Vehiculo> getAll() {
-		return vehiculoRepository.findAll();
+	public List<Vehiculo> getAll(String email, String rol) {
+		Usuario usuario = usuarioAutenticado(email);
+		return switch (RoleAuthorities.normalizar(rol)) {
+			case "cliente" -> vehiculoRepository.findByUsuarioId(usuario.getId());
+			case "tecnico" -> deOrdenesAsignadas(usuario.getId());
+			case "admin" -> vehiculoRepository.findAll();
+			default -> throw sinPermiso();
+		};
 	}
 
 	@Override
 	@Transactional(readOnly = true)
-	public Vehiculo getById(String id) {
-		return findVehiculo(id);
+	public Vehiculo getById(String id, String email, String rol) {
+		Vehiculo vehiculo = findVehiculo(id);
+		Usuario usuario = usuarioAutenticado(email);
+		switch (RoleAuthorities.normalizar(rol)) {
+			case "cliente" -> {
+				if (!usuario.getId().equals(vehiculo.getUsuarioId())) {
+					throw sinPermiso();
+				}
+			}
+			case "tecnico" -> {
+				boolean asignado = ordenRepository.findByTecnicoId(usuario.getId()).stream()
+						.anyMatch(o -> id.equals(o.getVehiculoId()));
+				if (!asignado) {
+					throw sinPermiso();
+				}
+			}
+			case "admin" -> {
+				// acceso total
+			}
+			default -> throw sinPermiso();
+		}
+		return vehiculo;
 	}
 
 	@Override
 	@Transactional
-	public Vehiculo create(Vehiculo vehiculo) {
+	public Vehiculo create(Vehiculo vehiculo, String email, String rol) {
 		vehiculo.setId(UUID.randomUUID().toString());
+		vehiculo.setUsuarioId(usuarioAutenticado(email).getId());
 		Vehiculo saved = vehiculoRepository.save(vehiculo);
 		log.debug("Vehiculo creado: id={}", saved.getId());
 		return saved;
@@ -52,8 +87,9 @@ public class VehiculosServicesImpl implements VehiculosServices {
 
 	@Override
 	@Transactional
-	public Vehiculo update(String id, Vehiculo vehiculo) {
+	public Vehiculo update(String id, Vehiculo vehiculo, String email, String rol) {
 		Vehiculo existing = findVehiculo(id);
+		exigirDuenioOSerAdmin(existing, email, rol, "No puedes modificar un vehículo que no es tuyo");
 		existing.setPlaca(vehiculo.getPlaca());
 		existing.setMarca(vehiculo.getMarca());
 		existing.setModelo(vehiculo.getModelo());
@@ -64,8 +100,9 @@ public class VehiculosServicesImpl implements VehiculosServices {
 
 	@Override
 	@Transactional
-	public void delete(String id) {
+	public void delete(String id, String email, String rol) {
 		Vehiculo vehiculo = findVehiculo(id);
+		exigirDuenioOSerAdmin(vehiculo, email, rol, "No puedes eliminar un vehículo que no es tuyo");
 		vehiculoRepository.delete(vehiculo);
 		log.debug("Vehiculo eliminado: id={}", id);
 	}
@@ -75,5 +112,36 @@ public class VehiculosServicesImpl implements VehiculosServices {
 		return vehiculoRepository.findById(id)
 				.orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND,
 						"Vehiculo no encontrado: " + id));
+	}
+
+	/** Vehículos de las órdenes asignadas al técnico, sin ids repetidos. */
+	private List<Vehiculo> deOrdenesAsignadas(String tecnicoId) {
+		List<String> ids = ordenRepository.findByTecnicoId(tecnicoId).stream()
+				.map(Orden::getVehiculoId)
+				.filter(Objects::nonNull)
+				.distinct()
+				.toList();
+		return ids.isEmpty() ? List.of() : vehiculoRepository.findAllById(ids);
+	}
+
+	/** Usuario del token; 401 si el email ya no existe en la base. */
+	private Usuario usuarioAutenticado(String email) {
+		return usuarioRepository.findByEmail(email)
+				.orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED,
+						"No autenticado: envía un token Bearer válido"));
+	}
+
+	/** 403 si el rol no es admin y el vehículo no es del usuario del token. */
+	private void exigirDuenioOSerAdmin(Vehiculo vehiculo, String email, String rol, String mensaje) {
+		if ("admin".equals(RoleAuthorities.normalizar(rol))) {
+			return;
+		}
+		if (!usuarioAutenticado(email).getId().equals(vehiculo.getUsuarioId())) {
+			throw new ApiException(HttpStatus.FORBIDDEN, mensaje);
+		}
+	}
+
+	private static ApiException sinPermiso() {
+		return new ApiException(HttpStatus.FORBIDDEN, "No tienes permisos para este recurso");
 	}
 }

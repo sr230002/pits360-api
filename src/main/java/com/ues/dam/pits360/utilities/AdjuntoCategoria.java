@@ -64,6 +64,14 @@ public enum AdjuntoCategoria {
 		return requiereOrdenId;
 	}
 
+	/**
+	 * true para recursos globales de la app ({@code APP_*}) o del catálogo
+	 * ({@code ADMIN_*}): solo un admin escribe en ellos.
+	 */
+	public boolean soloAdmin() {
+		return name().startsWith("ADMIN_") || name().startsWith("APP_");
+	}
+
 	/** Analiza el valor del cliente contra la lista blanca; fuera de ella → 400. */
 	public static AdjuntoCategoria from(String valor) {
 		if (valor != null) {

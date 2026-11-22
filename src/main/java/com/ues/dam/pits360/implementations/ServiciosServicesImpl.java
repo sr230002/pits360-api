@@ -1,16 +1,19 @@
 package com.ues.dam.pits360.implementations;
 
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
 import com.ues.dam.pits360.entities.Servicio;
 import com.ues.dam.pits360.exceptions.ApiException;
 import com.ues.dam.pits360.repositories.ServicioRepository;
 import com.ues.dam.pits360.services.ServiciosServices;
+import com.ues.dam.pits360.utilities.CloudinaryService;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -27,7 +30,13 @@ import lombok.extern.slf4j.Slf4j;
 @RequiredArgsConstructor
 public class ServiciosServicesImpl implements ServiciosServices {
 
+	private static final long MAX_TAMANO_BYTES = 5L * 1024 * 1024;
+	private static final Set<String> CONTENT_TYPES_PERMITIDOS =
+			Set.of("image/jpeg", "image/png", "image/webp");
+	private static final String CARPETA_FOTOS = "pits360/servicios";
+
 	private final ServicioRepository servicioRepository;
+	private final CloudinaryService cloudinaryService;
 
 	@Override
 	@Transactional(readOnly = true)
@@ -58,7 +67,33 @@ public class ServiciosServicesImpl implements ServiciosServices {
 		existing.setDescripcion(servicio.getDescripcion());
 		existing.setPrecio(servicio.getPrecio());
 		existing.setDuracion(servicio.getDuracion());
+		// Categoría opcional: null/vacío = no tocar lo guardado.
+		if (servicio.getCategoria() != null && !servicio.getCategoria().isBlank()) {
+			existing.setCategoria(servicio.getCategoria());
+		}
+		// La baja lógica y el cambio de taller los manda la app; null = no tocar.
+		if (servicio.getActivo() != null) {
+			existing.setActivo(servicio.getActivo());
+		}
+		if (servicio.getTallerId() != null && !servicio.getTallerId().isBlank()) {
+			existing.setTallerId(servicio.getTallerId());
+		}
 		return servicioRepository.save(existing);
+	}
+
+	@Override
+	@Transactional
+	public Servicio subirFoto(String id, MultipartFile file) {
+		validarImagen(file);
+		Servicio servicio = findServicio(id);
+		Object url = cloudinaryService.upload(file, CARPETA_FOTOS).get("secure_url");
+		if (url == null) {
+			throw new ApiException(HttpStatus.BAD_GATEWAY, "La URL de Cloudinary no llegó.");
+		}
+		servicio.setFotoUrl(url.toString());
+		Servicio saved = servicioRepository.save(servicio);
+		log.debug("Foto de servicio actualizada: id={}", id);
+		return saved;
 	}
 
 	@Override
@@ -74,5 +109,20 @@ public class ServiciosServicesImpl implements ServiciosServices {
 		return servicioRepository.findById(id)
 				.orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND,
 						"Servicio no encontrado: " + id));
+	}
+
+	/** Archivo no vacío, ≤ 5 MB y content type de imagen permitido. */
+	private void validarImagen(MultipartFile file) {
+		if (file == null || file.isEmpty()) {
+			throw new ApiException(HttpStatus.BAD_REQUEST, "El archivo es obligatorio.");
+		}
+		if (file.getSize() > MAX_TAMANO_BYTES) {
+			throw new ApiException(HttpStatus.BAD_REQUEST, "El archivo supera el máximo de 5 MB.");
+		}
+		String contentType = file.getContentType() == null ? "" : file.getContentType().toLowerCase();
+		if (!CONTENT_TYPES_PERMITIDOS.contains(contentType)) {
+			throw new ApiException(HttpStatus.BAD_REQUEST,
+					"Tipo de archivo no permitido. Solo image/jpeg, image/png e image/webp.");
+		}
 	}
 }

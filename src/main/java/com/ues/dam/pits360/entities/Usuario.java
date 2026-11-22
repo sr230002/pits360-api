@@ -54,4 +54,8 @@ public class Usuario {
 	/** URL de la foto de perfil (Cloudinary); opcional. */
 	@Column(length = 512)
 	private String fotoUrl;
+
+	/** Taller al que pertenece el técnico; opcional (clientes y admins van sin taller). */
+	@Column(name = "taller_id", length = 36)
+	private String tallerId;
 }

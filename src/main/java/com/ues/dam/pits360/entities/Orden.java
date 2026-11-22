@@ -75,4 +75,12 @@ public class Orden {
 	@Min(value = 0, groups = {OnUpdate.class})
 	@Max(value = 100, groups = {OnUpdate.class})
 	private Integer avance;
+
+	/** Cliente dueño de la orden; opcional mientras haya filas legacy. */
+	@Column(name = "usuario_id", length = 36)
+	private String usuarioId;
+
+	/** Servicio contratado; opcional mientras haya filas legacy. */
+	@Column(name = "servicio_id", length = 36)
+	private String servicioId;
 }

@@ -13,37 +13,41 @@ import com.ues.dam.pits360.entities.Vehiculo;
  */
 public interface VehiculosServices {
 
-	/** Lista todos los vehículos; si no hay, devuelve lista vacía (HTTP 200 con {@code []}). */
-	List<Vehiculo> getAll();
+	/**
+	 * Lista los vehículos visibles para el usuario autenticado: el cliente ve los
+	 * suyos, el técnico los de sus órdenes asignadas y el admin todos.
+	 */
+	List<Vehiculo> getAll(String email, String rol);
 
 	/**
 	 * Busca un vehículo por su id.
 	 *
-	 * @throws com.ues.dam.pits360.exceptions.ApiException 404 si no existe
+	 * @throws com.ues.dam.pits360.exceptions.ApiException 404 si no existe, 403 si no es visible para el rol
 	 */
-	Vehiculo getById(String id);
+	Vehiculo getById(String id, String email, String rol);
 
 	/**
 	 * Crea un vehículo y devuelve la entidad guardada.
 	 *
 	 * <p>
 	 * El {@code id} que venga en el body se ignora: lo genera el servidor
-	 * con {@code UUID.randomUUID()} (ADR-8).
+	 * con {@code UUID.randomUUID()} (ADR-8). El dueño ({@code usuarioId}) sale
+	 * siempre del JWT, nunca del body.
 	 */
-	Vehiculo create(Vehiculo vehiculo);
+	Vehiculo create(Vehiculo vehiculo, String email, String rol);
 
 	/**
 	 * Actualiza un vehículo existente.
 	 *
 	 * @param id id del path (manda siempre sobre el del body)
-	 * @throws com.ues.dam.pits360.exceptions.ApiException 404 si no existe
+	 * @throws com.ues.dam.pits360.exceptions.ApiException 404 si no existe, 403 si el cliente no es el dueño
 	 */
-	Vehiculo update(String id, Vehiculo vehiculo);
+	Vehiculo update(String id, Vehiculo vehiculo, String email, String rol);
 
 	/**
 	 * Elimina un vehículo.
 	 *
-	 * @throws com.ues.dam.pits360.exceptions.ApiException 404 si no existe
+	 * @throws com.ues.dam.pits360.exceptions.ApiException 404 si no existe, 403 si el cliente no es el dueño
 	 */
-	void delete(String id);
+	void delete(String id, String email, String rol);
 }
