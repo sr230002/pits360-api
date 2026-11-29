@@ -19,6 +19,7 @@ import com.ues.dam.pits360.dtos.ApiResponse;
 import com.ues.dam.pits360.dtos.AsignarTecnicoRequest;
 import com.ues.dam.pits360.dtos.AvanceRequest;
 import com.ues.dam.pits360.dtos.CancelarRequest;
+import com.ues.dam.pits360.dtos.NotaRequest;
 import com.ues.dam.pits360.dtos.PagoRequest;
 import com.ues.dam.pits360.entities.Orden;
 import com.ues.dam.pits360.entities.OrdenEvento;
@@ -29,6 +30,7 @@ import com.ues.dam.pits360.utilities.HandlerResponse;
 import com.ues.dam.pits360.validations.OnCreate;
 import com.ues.dam.pits360.validations.OnUpdate;
 
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
 /**
@@ -126,6 +128,16 @@ public class OrdenesControllers {
 		return HandlerResponse.ok(ordenWorkflowServices.avanzar(id, estado, nota,
 				RoleAuthorities.emailAutenticado(), RoleAuthorities.rolAutenticado()),
 				"Orden actualizada");
+	}
+
+	/** 200 con la orden y la nota guardada · 403/409 si el estado no la admite. */
+	@PostMapping("/{id}/nota")
+	@PreAuthorize("hasAnyRole('TECNICO', 'ADMIN')")
+	public ResponseEntity<ApiResponse<Orden>> nota(@PathVariable String id,
+			@Valid @RequestBody NotaRequest request) {
+		return HandlerResponse.ok(ordenWorkflowServices.nota(id, request.getTexto(),
+				RoleAuthorities.emailAutenticado(), RoleAuthorities.rolAutenticado()),
+				"Nota registrada");
 	}
 
 	/** 200 con la orden pagada · 400 pago inválido · 409 estado o pago duplicado. */

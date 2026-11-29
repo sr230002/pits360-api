@@ -194,4 +194,82 @@ class VehiculosServicesImplTest {
 				.satisfies(e -> assertThat(((ApiException) e).getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
 		verify(vehiculoRepository).findById("ghost");
 	}
+
+	@Test
+	void createNormalizaCombustibleYVinAMayusculas() {
+		when(usuarioRepository.findByEmail(EMAIL)).thenReturn(Optional.of(usuario("u-1", "cliente")));
+		when(vehiculoRepository.save(any(Vehiculo.class))).thenAnswer(inv -> inv.getArgument(0));
+
+		Vehiculo nuevo = vehiculo(null);
+		nuevo.setCombustible(" hibrido ");
+		nuevo.setVin("1hgcm82633a004352");
+
+		Vehiculo saved = service.create(nuevo, EMAIL, "cliente");
+
+		assertThat(saved.getCombustible()).isEqualTo("HIBRIDO");
+		assertThat(saved.getVin()).isEqualTo("1HGCM82633A004352");
+	}
+
+	@Test
+	void updateGuardaCombustibleYVin() {
+		Vehiculo mio = vehiculo("v-1");
+		mio.setUsuarioId("u-1");
+		when(vehiculoRepository.findById("v-1")).thenReturn(Optional.of(mio));
+		when(usuarioRepository.findByEmail(EMAIL)).thenReturn(Optional.of(usuario("u-1", "cliente")));
+		when(vehiculoRepository.save(any(Vehiculo.class))).thenAnswer(inv -> inv.getArgument(0));
+
+		Vehiculo editado = vehiculo("v-1");
+		editado.setCombustible("electrico");
+		editado.setVin("1HGCM82633A004352");
+
+		Vehiculo resultado = service.update("v-1", editado, EMAIL, "cliente");
+
+		assertThat(resultado.getCombustible()).isEqualTo("ELECTRICO");
+		assertThat(resultado.getVin()).isEqualTo("1HGCM82633A004352");
+	}
+
+	@Test
+	void createConVinInvalidoLanza400() {
+		Vehiculo nuevo = vehiculo(null);
+		nuevo.setVin("1HGCM82633A00435"); // 16 caracteres
+
+		assertThatThrownBy(() -> service.create(nuevo, EMAIL, "cliente"))
+				.isInstanceOf(ApiException.class)
+				.satisfies(e -> {
+					assertThat(((ApiException) e).getStatus()).isEqualTo(HttpStatus.BAD_REQUEST);
+					assertThat(e.getMessage()).isEqualTo(
+							"El VIN debe tener 17 caracteres alfanumericos (sin I, O, Q)");
+				});
+		verify(vehiculoRepository, never()).save(any());
+	}
+
+	@Test
+	void createConCombustibleInvalidoLanza400() {
+		Vehiculo nuevo = vehiculo(null);
+		nuevo.setCombustible("GAS");
+
+		assertThatThrownBy(() -> service.create(nuevo, EMAIL, "cliente"))
+				.isInstanceOf(ApiException.class)
+				.satisfies(e -> {
+					assertThat(((ApiException) e).getStatus()).isEqualTo(HttpStatus.BAD_REQUEST);
+					assertThat(e.getMessage())
+							.isEqualTo("El combustible debe ser GASOLINA, DIESEL, ELECTRICO o HIBRIDO");
+				});
+		verify(vehiculoRepository, never()).save(any());
+	}
+
+	@Test
+	void createSinCombustibleNiVinEsValido() {
+		when(usuarioRepository.findByEmail(EMAIL)).thenReturn(Optional.of(usuario("u-1", "cliente")));
+		when(vehiculoRepository.save(any(Vehiculo.class))).thenAnswer(inv -> inv.getArgument(0));
+
+		Vehiculo nuevo = vehiculo(null);
+		nuevo.setCombustible("  ");
+		nuevo.setVin(null);
+
+		Vehiculo saved = service.create(nuevo, EMAIL, "cliente");
+
+		assertThat(saved.getCombustible()).isNull();
+		assertThat(saved.getVin()).isNull();
+	}
 }

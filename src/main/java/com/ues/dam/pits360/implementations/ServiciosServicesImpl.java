@@ -32,7 +32,7 @@ public class ServiciosServicesImpl implements ServiciosServices {
 
 	private static final long MAX_TAMANO_BYTES = 5L * 1024 * 1024;
 	private static final Set<String> CONTENT_TYPES_PERMITIDOS =
-			Set.of("image/jpeg", "image/png", "image/webp");
+			Set.of("image/jpeg", "image/png", "image/webp", "image/heic", "image/heif");
 	private static final String CARPETA_FOTOS = "pits360/servicios";
 
 	private final ServicioRepository servicioRepository;
@@ -122,7 +122,7 @@ public class ServiciosServicesImpl implements ServiciosServices {
 		String contentType = file.getContentType() == null ? "" : file.getContentType().toLowerCase();
 		if (!CONTENT_TYPES_PERMITIDOS.contains(contentType)) {
 			throw new ApiException(HttpStatus.BAD_REQUEST,
-					"Tipo de archivo no permitido. Solo image/jpeg, image/png e image/webp.");
+					"Tipo de archivo no permitido. Solo image/jpeg, image/png, image/webp, image/heic e image/heif.");
 		}
 	}
 }

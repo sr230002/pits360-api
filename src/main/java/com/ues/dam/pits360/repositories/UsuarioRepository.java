@@ -23,4 +23,7 @@ public interface UsuarioRepository extends JpaRepository<Usuario, String> {
 
 	/** Lista usuarios de un rol dentro de un taller (técnicos del taller). */
 	List<Usuario> findByRolAndTallerId(String rol, String tallerId);
+
+	/** Lista todos los usuarios del taller (scoping del admin de sucursal). */
+	List<Usuario> findByTallerId(String tallerId);
 }

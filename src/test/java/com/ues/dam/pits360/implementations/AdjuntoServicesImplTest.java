@@ -116,6 +116,27 @@ class AdjuntoServicesImplTest {
 	}
 
 	@Test
+	void subirHeicAceptado() {
+		autenticarComo("a@test.com", "admin1", "admin");
+		when(cloudinaryService.upload(any(), anyString())).thenReturn(Map.of(
+				"secure_url", "https://res.cloudinary.com/x/image/upload/v1/a.heic",
+				"public_id", "pits360/app/logos/a",
+				"format", "heic", "bytes", 10L, "original_filename", "a.heic"));
+		when(adjuntoRepository.save(any(Adjunto.class))).thenAnswer(inv -> inv.getArgument(0));
+		MockMultipartFile file = archivo("image/heic", 10);
+		Adjunto guardado = service.subir(file, "APP_LOGOS", null, null, null, null);
+		assertThat(guardado.getTipoArchivo()).isEqualTo("imagen");
+	}
+
+	@Test
+	void subirGifRechazadoLanza400() {
+		MockMultipartFile gif = archivo("image/gif", 10);
+		assertThatThrownBy(() -> service.subir(gif, "APP_LOGOS", null, null, null, null))
+				.isInstanceOf(ApiException.class)
+				.satisfies(e -> assertThat(((ApiException) e).getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+	}
+
+	@Test
 	void categoriaInvalidaLanza400() {
 		MockMultipartFile file = archivo("image/jpeg", 10);
 		assertThatThrownBy(() -> service.subir(file, "NO_EXISTE", null, null, null, null))
@@ -331,7 +352,7 @@ class AdjuntoServicesImplTest {
 	}
 
 	@Test
-	void adminBorraAdjuntoSinPadre() {
+	void adminGlobalBorraAdjuntoSinPadre() {
 		autenticarComo("a@test.com", "admin1", "admin");
 		Adjunto adjunto = Adjunto.builder().adjuntoId(OTRO_ID)
 				.publicId("p").tipoArchivo("imagen").build();
@@ -340,8 +361,19 @@ class AdjuntoServicesImplTest {
 	}
 
 	@Test
-	void tecnicoAsignadoNoBorraEvidenciaDeLaOrden() {
-		autenticarComo("t@test.com", "u1", "tecnico");
+	void adjuntoEnOrdenTerminadaDevuelve409() {
+		autenticarComo("u@test.com", "u1");
+		when(ordenRepository.findById(ID)).thenReturn(Optional.of(Orden.builder()
+				.id(ID).usuarioId("u1").estado("TERMINADA").build()));
+		MockMultipartFile file = archivo("image/jpeg", 10);
+
+		assertThatThrownBy(() -> service.subir(file, "ORDEN_EVIDENCIA", null, null, ID, null))
+				.isInstanceOf(ApiException.class)
+				.satisfies(e -> assertThat(((ApiException) e).getStatus()).isEqualTo(HttpStatus.CONFLICT));
+	}
+
+	@Test
+	void tecnicoAsignadoNoBorraEvidenciaDeLaOrden() {		autenticarComo("t@test.com", "u1", "tecnico");
 		Adjunto adjunto = Adjunto.builder().adjuntoId(OTRO_ID).ordenId(ID)
 				.publicId("p").tipoArchivo("imagen").build();
 		when(adjuntoRepository.findById(OTRO_ID)).thenReturn(Optional.of(adjunto));
@@ -359,6 +391,22 @@ class AdjuntoServicesImplTest {
 		when(adjuntoRepository.findById(OTRO_ID)).thenReturn(Optional.of(adjunto));
 		when(ordenRepository.findById(ID)).thenReturn(Optional.of(ordenDe("u2", "u1")));
 		assertThat(service.eliminar(OTRO_ID)).containsEntry("eliminado", true);
+	}
+
+	@Test
+	void adminScopedNoBorraFotoDeVehiculoAjeno() {
+		SecurityContextHolder.getContext().setAuthentication(
+				new UsernamePasswordAuthenticationToken("suc@test.com", null, List.of()));
+		when(usuarioRepository.findByEmail("suc@test.com")).thenReturn(Optional.of(Usuario.builder()
+				.id("admin-2").email("suc@test.com").rol("admin").tallerId("t-1").build()));
+		Adjunto adjunto = Adjunto.builder().adjuntoId(OTRO_ID).vehiculoId(ID)
+				.publicId("p").tipoArchivo("imagen").build();
+		when(adjuntoRepository.findById(OTRO_ID)).thenReturn(Optional.of(adjunto));
+		when(vehiculoRepository.findById(ID)).thenReturn(Optional.of(vehiculoDe("u2")));
+
+		assertThatThrownBy(() -> service.eliminar(OTRO_ID))
+				.isInstanceOf(ApiException.class)
+				.satisfies(e -> assertThat(((ApiException) e).getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
 	}
 
 	@Test

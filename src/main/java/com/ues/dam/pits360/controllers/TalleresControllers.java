@@ -60,9 +60,9 @@ public class TalleresControllers {
 		return talleresServices.getById(id);
 	}
 
-	/** 201 con el taller creado o 400 si el body no valida. */
+	/** 201 con el taller creado o 400 si el body no valida. Solo super_admin. */
 	@PostMapping
-	@PreAuthorize("hasRole('ADMIN')")
+	@PreAuthorize("hasRole('SUPER_ADMIN')")
 	public ResponseEntity<ApiResponse<Taller>> create(
 			@Validated(OnCreate.class) @RequestBody Taller taller) {
 		return HandlerResponse.created(talleresServices.create(taller),

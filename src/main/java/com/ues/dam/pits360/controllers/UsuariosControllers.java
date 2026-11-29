@@ -61,12 +61,12 @@ public class UsuariosControllers {
 				usuario.getRol(), usuario.getTelefono(), usuario.getFotoUrl(), usuario.getTallerId()), "OK");
 	}
 
-	/** 201 con el técnico creado, 409 si el email existe, 400 si algo no valida. */
+	/** 201 con el usuario creado, 409 si el email existe, 400 si algo no valida, 403 si el rol exige super_admin. */
 	@PostMapping("/tecnicos")
 	@PreAuthorize("hasRole('ADMIN')")
 	public ResponseEntity<ApiResponse<Usuario>> crearTecnico(@RequestBody TecnicoRequest request) {
-		return HandlerResponse.created(usuariosServices.crearTecnico(request),
-				"Técnico creado exitosamente");
+		Usuario creado = usuariosServices.crearTecnico(request);
+		return HandlerResponse.created(creado, "Usuario creado exitosamente: " + creado.getRol());
 	}
 
 	/** 200 con el usuario actualizado (incluye cambio de rol), 404 si no existe, 400 si algo no valida. */

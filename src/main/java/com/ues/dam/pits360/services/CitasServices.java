@@ -76,13 +76,18 @@ public interface CitasServices {
 	Cita rechazar(String id);
 
 	/**
-	 * Convierte una cita en orden de trabajo {@code RECIBIDA}, con el total del
-	 * servicio y un evento de historial.
+	 * Convierte una cita en orden de trabajo ya {@code ASIGNADA} al técnico del
+	 * body, con el total del servicio y dos eventos de historial (creación y
+	 * asignación).
 	 *
-	 * @param email email del admin que ejecuta la conversión
-	 * @throws com.ues.dam.pits360.exceptions.ApiException 404 si no existe, 409 si está CONVERTIDA o CANCELADA
+	 * @param tecnicoId técnico que toma la orden; debe ser del taller de la cita
+	 * @param email     email del admin que ejecuta la conversión
+	 * @throws com.ues.dam.pits360.exceptions.ApiException 404 si la cita o el
+	 *         técnico no existen, 400 si falta {@code tecnicoId} o el usuario no
+	 *         es técnico, 409 si la cita ya está CONVERTIDA/CANCELADA o el
+	 *         técnico es de otro taller
 	 */
-	Orden convertir(String citaId, String email);
+	Orden convertir(String citaId, String tecnicoId, String email);
 
 	/**
 	 * Cancela una cita {@code PROGRAMADA} o {@code CONFIRMADA}: solo su cliente o un admin.

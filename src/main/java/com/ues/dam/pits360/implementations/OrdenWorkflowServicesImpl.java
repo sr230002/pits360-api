@@ -3,6 +3,7 @@ package com.ues.dam.pits360.implementations;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -10,6 +11,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.ues.dam.pits360.configs.AdminScope;
 import com.ues.dam.pits360.configs.RoleAuthorities;
 import com.ues.dam.pits360.entities.Orden;
 import com.ues.dam.pits360.entities.OrdenEvento;
@@ -40,6 +42,15 @@ public class OrdenWorkflowServicesImpl implements OrdenWorkflowServices {
 
 	private static final Set<String> CANCELABLES = Set.of(RECIBIDA, ASIGNADA, EN_PROCESO, TERMINADA);
 
+	/** Estados en los que todavía se puede asignar o reasignar el técnico. */
+	private static final Set<String> ASIGNABLES = Set.of(RECIBIDA, ASIGNADA, EN_PROCESO);
+
+	/** Estados en los que ya no se admiten notas nuevas. */
+	private static final Set<String> SIN_NOTAS = Set.of(TERMINADA, PAGADA, FINALIZADA, CANCELADA);
+
+	/** Limite de la columna {@code ordenes.nota}. */
+	private static final int MAX_NOTA = 2000;
+
 	private final OrdenRepository ordenRepository;
 	private final OrdenEventoRepository ordenEventoRepository;
 	private final UsuarioRepository usuarioRepository;
@@ -49,9 +60,11 @@ public class OrdenWorkflowServicesImpl implements OrdenWorkflowServices {
 	public Orden asignarTecnico(String ordenId, String tecnicoId, String emailAdmin) {
 		Orden orden = findOrden(ordenId);
 		Usuario admin = usuarioAutenticado(emailAdmin);
-		if (!RECIBIDA.equals(orden.getEstado())) {
+		exigirTaller(AdminScope.tallerDelAdmin(admin), orden.getTallerId());
+		String estadoActual = normalizarEstado(orden.getEstado());
+		if (!ASIGNABLES.contains(estadoActual)) {
 			throw new ApiException(HttpStatus.CONFLICT,
-					"No se puede asignar técnico a una orden en estado " + orden.getEstado());
+					"La orden ya fue terminada; no se puede cambiar el técnico");
 		}
 		if (tecnicoId == null || tecnicoId.isBlank()) {
 			throw new ApiException(HttpStatus.BAD_REQUEST, "tecnicoId es obligatorio");
@@ -66,10 +79,21 @@ public class OrdenWorkflowServicesImpl implements OrdenWorkflowServices {
 			throw new ApiException(HttpStatus.BAD_REQUEST, "El técnico no pertenece al taller de la orden");
 		}
 		orden.setTecnicoId(tecnico.getId());
-		orden.setEstado(ASIGNADA);
-		orden.setAvance(avanceDe(ASIGNADA));
+		// Reasignar conserva estado y avance; solo la primera asignación mueve a ASIGNADA.
+		boolean primeraAsignacion = RECIBIDA.equals(estadoActual);
+		if (primeraAsignacion) {
+			orden.setEstado(ASIGNADA);
+			orden.setAvance(avanceDe(ASIGNADA));
+		}
 		Orden saved = ordenRepository.save(orden);
-		registrarEvento(saved.getId(), ASIGNADA, "Técnico asignado", admin.getId());
+		if (primeraAsignacion) {
+			registrarEvento(saved.getId(), ASIGNADA, "Técnico asignado", admin.getId());
+		} else {
+			registrarEvento(saved.getId(), estadoActual,
+					"Técnico reasignado: "
+							+ (tecnico.getNombre() == null ? tecnico.getId() : tecnico.getNombre()),
+					admin.getId());
+		}
 		return saved;
 	}
 
@@ -84,6 +108,9 @@ public class OrdenWorkflowServicesImpl implements OrdenWorkflowServices {
 				&& ejecutor.getId().equals(orden.getTecnicoId());
 		if (!admin && !tecnicoAsignado) {
 			throw sinPermiso();
+		}
+		if (admin) {
+			exigirTaller(AdminScope.tallerDelAdmin(ejecutor), orden.getTallerId());
 		}
 		String actual = orden.getEstado();
 		String nuevo = normalizarEstado(estadoNuevo);
@@ -105,6 +132,7 @@ public class OrdenWorkflowServicesImpl implements OrdenWorkflowServices {
 	public Orden cancelar(String ordenId, String nota, String emailAdmin) {
 		Orden orden = findOrden(ordenId);
 		Usuario admin = usuarioAutenticado(emailAdmin);
+		exigirTaller(AdminScope.tallerDelAdmin(admin), orden.getTallerId());
 		if (!CANCELABLES.contains(orden.getEstado())) {
 			throw new ApiException(HttpStatus.CONFLICT,
 					"No se puede cancelar una orden en estado " + orden.getEstado());
@@ -113,6 +141,34 @@ public class OrdenWorkflowServicesImpl implements OrdenWorkflowServices {
 		orden.setAvance(avanceDe(CANCELADA));
 		Orden saved = ordenRepository.save(orden);
 		registrarEvento(saved.getId(), CANCELADA, nota, admin.getId());
+		return saved;
+	}
+
+	@Override
+	@Transactional
+	public Orden nota(String ordenId, String texto, String email, String rol) {
+		Orden orden = findOrden(ordenId);
+		Usuario ejecutor = usuarioAutenticado(email);
+		String rolNormalizado = RoleAuthorities.normalizar(rol);
+		boolean admin = "admin".equals(rolNormalizado);
+		boolean tecnicoAsignado = "tecnico".equals(rolNormalizado)
+				&& ejecutor.getId().equals(orden.getTecnicoId());
+		if (!admin && !tecnicoAsignado) {
+			throw sinPermiso();
+		}
+		if (admin) {
+			exigirTaller(AdminScope.tallerDelAdmin(ejecutor), orden.getTallerId());
+		}
+		String actual = orden.getEstado() == null ? "" : orden.getEstado();
+		boolean permitido = ASIGNADA.equals(actual) || EN_PROCESO.equals(actual)
+				|| (RECIBIDA.equals(actual) && admin);
+		if (!permitido) {
+			throw new ApiException(HttpStatus.CONFLICT,
+					"No se pueden añadir notas en estado " + actual);
+		}
+		orden.setNota(acumularNota(orden.getNota(), texto));
+		Orden saved = ordenRepository.save(orden);
+		registrarEvento(saved.getId(), actual, texto, ejecutor.getId());
 		return saved;
 	}
 
@@ -133,9 +189,7 @@ public class OrdenWorkflowServicesImpl implements OrdenWorkflowServices {
 					throw sinPermiso();
 				}
 			}
-			case "admin" -> {
-				// acceso total
-			}
+			case "admin" -> exigirTaller(AdminScope.tallerDelAdmin(usuario), orden.getTallerId());
 			default -> throw sinPermiso();
 		}
 		return ordenEventoRepository.findByOrdenIdOrderByFechaAsc(ordenId);
@@ -143,6 +197,11 @@ public class OrdenWorkflowServicesImpl implements OrdenWorkflowServices {
 
 	@Override
 	public int avanceDe(String estado) {
+		return avancePara(estado);
+	}
+
+	/** Avance del estado; reutilizado por la conversión de cita. */
+	public static int avancePara(String estado) {
 		return switch (normalizarEstado(estado)) {
 			case RECIBIDA, CANCELADA -> 0;
 			case ASIGNADA -> 10;
@@ -166,6 +225,25 @@ public class OrdenWorkflowServicesImpl implements OrdenWorkflowServices {
 				.build());
 	}
 
+	/**
+	 * Anexa la nota nueva a la anterior separada por salto de linea; la columna
+	 * admite 2000 caracteres.
+	 *
+	 * <p>
+	 * shortcut: si el acumulado pasa de 2000 se descartan las notas mas antiguas
+	 * (se recorta el inicio) sin avisar. Pasar a una tabla de notas si el
+	 * historial largo importa.
+	 */
+	private static String acumularNota(String previa, String nueva) {
+		String limpia = nueva == null ? null : nueva.trim();
+		if (limpia == null || limpia.isEmpty()) {
+			return previa;
+		}
+		String acumulada = previa == null || previa.isBlank() ? limpia : previa + "\n" + limpia;
+		return acumulada.length() <= MAX_NOTA ? acumulada
+				: acumulada.substring(acumulada.length() - MAX_NOTA);
+	}
+
 	private Orden findOrden(String id) {
 		return ordenRepository.findById(id)
 				.orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND,
@@ -184,5 +262,12 @@ public class OrdenWorkflowServicesImpl implements OrdenWorkflowServices {
 
 	private static ApiException sinPermiso() {
 		return new ApiException(HttpStatus.FORBIDDEN, "No tienes permisos para este recurso");
+	}
+
+	/** 403 si el admin está scoped y la orden es de otro taller. */
+	private static void exigirTaller(Optional<String> tallerAdmin, String tallerId) {
+		if (!AdminScope.permite(tallerAdmin, tallerId)) {
+			throw sinPermiso();
+		}
 	}
 }

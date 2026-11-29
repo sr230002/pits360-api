@@ -5,10 +5,12 @@ import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -18,6 +20,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.ues.dam.pits360.configs.AdminScope;
 import com.ues.dam.pits360.configs.RoleAuthorities;
 import com.ues.dam.pits360.entities.Cita;
 import com.ues.dam.pits360.entities.Orden;
@@ -73,14 +76,34 @@ public class CitasServicesImpl implements CitasServices {
 	public List<Cita> getAll(String estado, String email, String rol) {
 		Usuario usuario = usuarioAutenticado(email);
 		String filtro = estadoValido(estado);
-		return switch (RoleAuthorities.normalizar(rol)) {
+		List<Cita> citas = switch (RoleAuthorities.normalizar(rol)) {
 			case "cliente" -> citaRepository.findByUsuarioId(usuario.getId()).stream()
 					.filter(c -> filtro == null || filtro.equals(c.getEstado()))
 					.toList();
-			case "tecnico", "admin" -> filtro == null ? citaRepository.findAll()
-					: citaRepository.findByEstado(filtro);
+			// El tAccnico solo ve las citas de su taller: llevan datos de cliente y vehA-culo.
+			case "tecnico" -> citasDelTaller(usuario.getTallerId(), filtro);
+			case "admin" -> citasDelAdmin(usuario, filtro);
 			default -> throw sinPermiso();
 		};
+		return conEstadoOrden(citas);
+	}
+
+	/** Admin con taller solo ve las citas de su taller; admin global ve todas. */
+	private List<Cita> citasDelAdmin(Usuario admin, String filtro) {
+		return AdminScope.tallerDelAdmin(admin)
+				.map(taller -> citasDelTaller(taller, filtro))
+				.orElseGet(() -> filtro == null ? citaRepository.findAll()
+						: citaRepository.findByEstado(filtro));
+	}
+
+	/** Citas del taller, opcionalmente por estado. Sin taller no hay nada que ver. */
+	private List<Cita> citasDelTaller(String tallerId, String filtro) {
+		if (tallerId == null || tallerId.isBlank()) {
+			return List.of();
+		}
+		List<Cita> base = citaRepository.findByTallerId(tallerId);
+		return filtro == null ? base
+				: base.stream().filter(c -> filtro.equals(c.getEstado())).toList();
 	}
 
 	@Override
@@ -94,12 +117,11 @@ public class CitasServicesImpl implements CitasServices {
 					throw sinPermiso();
 				}
 			}
-			case "tecnico", "admin" -> {
-				// acceso total
-			}
+			case "tecnico" -> exigirTallerDeTecnico(usuario, cita.getTallerId());
+			case "admin" -> exigirTaller(AdminScope.tallerDelAdmin(usuario), cita.getTallerId());
 			default -> throw sinPermiso();
 		}
-		return cita;
+		return conEstadoOrden(cita);
 	}
 
 	/**
@@ -314,9 +336,12 @@ public class CitasServicesImpl implements CitasServices {
 			throw new ApiException(HttpStatus.BAD_REQUEST, "El cuerpo de la cita es obligatorio");
 		}
 		Cita existente = findCita(id);
+		Optional<String> tallerAdmin = AdminScope.tallerDelAdminAutenticado(usuarioRepository);
+		exigirTaller(tallerAdmin, existente.getTallerId());
 		String nuevoTaller = informado(cita.getTallerId()) ? cita.getTallerId() : existente.getTallerId();
 		String nuevaFecha = informado(cita.getFecha()) ? cita.getFecha() : existente.getFecha();
 		String nuevaHora = informado(cita.getHora()) ? cita.getHora() : existente.getHora();
+		exigirTaller(tallerAdmin, nuevoTaller);
 		if (!Objects.equals(nuevaFecha, existente.getFecha())
 				|| !Objects.equals(nuevaHora, existente.getHora())) {
 			LocalDate fecha = fechaValida(nuevaFecha);
@@ -355,6 +380,7 @@ public class CitasServicesImpl implements CitasServices {
 	@Transactional
 	public void delete(String id) {
 		Cita cita = findCita(id);
+		exigirTaller(AdminScope.tallerDelAdminAutenticado(usuarioRepository), cita.getTallerId());
 		citaRepository.delete(cita);
 		log.debug("Cita eliminada: id={}", id);
 	}
@@ -363,6 +389,7 @@ public class CitasServicesImpl implements CitasServices {
 	@Transactional
 	public Cita aprobar(String id) {
 		Cita cita = findCita(id);
+		exigirTaller(AdminScope.tallerDelAdminAutenticado(usuarioRepository), cita.getTallerId());
 		if (!"PROGRAMADA".equals(cita.getEstado())) {
 			throw new ApiException(HttpStatus.CONFLICT, "La cita no está en estado PROGRAMADA");
 		}
@@ -374,6 +401,7 @@ public class CitasServicesImpl implements CitasServices {
 	@Transactional
 	public Cita rechazar(String id) {
 		Cita cita = findCita(id);
+		exigirTaller(AdminScope.tallerDelAdminAutenticado(usuarioRepository), cita.getTallerId());
 		if (!"PROGRAMADA".equals(cita.getEstado())) {
 			throw new ApiException(HttpStatus.CONFLICT, "La cita no está en estado PROGRAMADA");
 		}
@@ -383,20 +411,23 @@ public class CitasServicesImpl implements CitasServices {
 
 	@Override
 	@Transactional
-	public Orden convertir(String citaId, String email) {
+	public Orden convertir(String citaId, String tecnicoId, String email) {
 		Cita cita = findCita(citaId);
+		Usuario admin = usuarioRepository.findByEmail(email).orElse(null);
+		exigirTaller(AdminScope.tallerDelAdmin(admin), cita.getTallerId());
 		if (!"PROGRAMADA".equals(cita.getEstado()) && !"CONFIRMADA".equals(cita.getEstado())) {
 			throw new ApiException(HttpStatus.CONFLICT, "La cita ya está " + cita.getEstado());
 		}
+		Usuario tecnico = tecnicoAsignable(tecnicoId, cita.getTallerId());
 		Double precio = cita.getServicioId() == null ? null
 				: servicioRepository.findById(cita.getServicioId())
 						.map(Servicio::getPrecio)
 						.orElse(null);
 		Orden orden = new Orden();
 		orden.setId(UUID.randomUUID().toString());
-		long secuencial = ordenRepository.count() + 1;
-		orden.setNumero(String.format("ORD-%d-%04d", LocalDate.now().getYear(), secuencial));
-		orden.setEstado("RECIBIDA");
+		orden.setNumero(siguienteNumero());
+		// Nace asignada: el técnico llega en el body de la conversión.
+		orden.setEstado("ASIGNADA");
 		orden.setVehiculoId(cita.getVehiculoId());
 		orden.setTallerId(cita.getTallerId());
 		orden.setFecha(LocalDate.now().toString());
@@ -404,20 +435,108 @@ public class CitasServicesImpl implements CitasServices {
 		orden.setCitaId(citaId);
 		orden.setUsuarioId(cita.getUsuarioId());
 		orden.setServicioId(cita.getServicioId());
-		orden.setAvance(0);
+		orden.setTecnicoId(tecnico.getId());
+		orden.setAvance(OrdenWorkflowServicesImpl.avancePara("ASIGNADA"));
 		Orden saved = ordenRepository.save(orden);
 		cita.setEstado("CONVERTIDA");
 		citaRepository.save(cita);
-		Usuario admin = usuarioRepository.findByEmail(email).orElse(null);
+		registrarEvento(saved.getId(), "RECIBIDA", "Orden creada desde cita", admin);
+		registrarEvento(saved.getId(), "ASIGNADA", "Técnico asignado", admin);
+		return saved;
+	}
+
+	/**
+	 * Siguiente correlativo del anio: {@code max(sufijo numerico) + 1}. El lock
+	 * consultivo serializa la lectura entre instancias; sin el, dos conversiones
+	 * simultaneas leen el mismo maximo y repiten numero.
+	 *
+	 * <p>
+	 * shortcut: sin reintento ante DataIntegrityViolationException porque un flush
+	 * fallido deja la transaccion en rollback-only; el lock elimina la carrera y el
+	 * indice unico ux_ordenes_numero es la red de seguridad. Pasar a una secuencia
+	 * de Postgres si esto se vuelve cuello de botella.
+	 */
+	private String siguienteNumero() {
+		ordenRepository.bloquearNumeracion();
+		int anio = LocalDate.now().getYear();
+		int secuencial = ordenRepository.maxSecuencial("ORD-" + anio + "-%") + 1;
+		return String.format("ORD-%d-%04d", anio, secuencial);
+	}
+
+	/** TAccnico existente, con rol tecnico y del mismo taller que la cita. */
+	private Usuario tecnicoAsignable(String tecnicoId, String tallerId) {
+		if (tecnicoId == null || tecnicoId.isBlank()) {
+			throw new ApiException(HttpStatus.BAD_REQUEST, "tecnicoId es obligatorio");
+		}
+		Usuario tecnico = usuarioRepository.findById(tecnicoId.trim())
+				.orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND,
+						"Técnico no encontrado: " + tecnicoId));
+		if (!"tecnico".equals(RoleAuthorities.normalizar(tecnico.getRol()))) {
+			throw new ApiException(HttpStatus.BAD_REQUEST, "El usuario no tiene rol tecnico");
+		}
+		if (!Objects.equals(tallerId, tecnico.getTallerId())) {
+			throw new ApiException(HttpStatus.CONFLICT,
+					"El técnico no pertenece al taller de la cita");
+		}
+		return tecnico;
+	}
+
+	/** Un evento del historial de la orden, con el usuario que ejecutó la acción. */
+	private void registrarEvento(String ordenId, String estado, String nota, Usuario usuario) {
 		ordenEventoRepository.save(OrdenEvento.builder()
 				.id(UUID.randomUUID().toString())
-				.ordenId(saved.getId())
-				.estado("RECIBIDA")
-				.nota("Orden creada desde cita")
-				.usuarioId(admin != null ? admin.getId() : null)
+				.ordenId(ordenId)
+				.estado(estado)
+				.nota(nota)
+				.usuarioId(usuario != null ? usuario.getId() : null)
 				.fecha(LocalDateTime.now())
 				.build());
-		return saved;
+	}
+
+	/**
+	 * Rellena {@code ordenId}/{@code estadoOrden} y {@code clienteFotoUrl} de las
+	 * citas con una consulta a {@code ordenes} y otra a {@code usuarios} (sin N+1).
+	 */
+	private List<Cita> conEstadoOrden(List<Cita> citas) {
+		conFotoCliente(citas);
+		Set<String> ids = citas.stream().map(Cita::getId).filter(Objects::nonNull)
+				.collect(Collectors.toSet());
+		if (ids.isEmpty()) {
+			return citas;
+		}
+		Map<String, Orden> porCita = new HashMap<>();
+		ordenRepository.findByCitaIdIn(ids).forEach(o -> {
+			if (o.getCitaId() != null) {
+				porCita.putIfAbsent(o.getCitaId(), o);
+			}
+		});
+		citas.forEach(c -> {
+			Orden orden = porCita.get(c.getId());
+			if (orden != null) {
+				c.setOrdenId(orden.getId());
+				c.setEstadoOrden(orden.getEstado());
+			}
+		});
+		return citas;
+	}
+
+	/** Misma lectura para una sola cita. */
+	private Cita conEstadoOrden(Cita cita) {
+		return conEstadoOrden(java.util.List.of(cita)).get(0);
+	}
+
+	/** Rellena {@code clienteFotoUrl} de todas las citas con una sola consulta a usuarios. */
+	private void conFotoCliente(List<Cita> citas) {
+		Set<String> usuarioIds = citas.stream().map(Cita::getUsuarioId).filter(Objects::nonNull)
+				.collect(Collectors.toSet());
+		if (usuarioIds.isEmpty()) {
+			return;
+		}
+		Map<String, String> fotos = usuarioRepository.findAllById(usuarioIds).stream()
+				.filter(u -> u.getFotoUrl() != null)
+				.collect(Collectors.toMap(Usuario::getId, Usuario::getFotoUrl, (a, b) -> a));
+		citas.stream().filter(c -> c.getUsuarioId() != null)
+				.forEach(c -> c.setClienteFotoUrl(fotos.get(c.getUsuarioId())));
 	}
 
 	@Override
@@ -432,6 +551,8 @@ public class CitasServicesImpl implements CitasServices {
 			}
 		} else if (!"admin".equals(rolNormalizado)) {
 			throw sinPermiso();
+		} else {
+			exigirTaller(AdminScope.tallerDelAdmin(usuario), cita.getTallerId());
 		}
 		if (!"PROGRAMADA".equals(cita.getEstado()) && !"CONFIRMADA".equals(cita.getEstado())) {
 			throw new ApiException(HttpStatus.CONFLICT,
@@ -468,5 +589,19 @@ public class CitasServicesImpl implements CitasServices {
 
 	private static ApiException sinPermiso() {
 		return new ApiException(HttpStatus.FORBIDDEN, "No tienes permisos para este recurso");
+	}
+
+	/** 403 si el admin autenticado está scoped y el recurso es de otro taller. */
+	private static void exigirTaller(Optional<String> tallerAdmin, String tallerId) {
+		if (!AdminScope.permite(tallerAdmin, tallerId)) {
+			throw sinPermiso();
+		}
+	}
+
+	/** 403 si el tAccnico no pertenece al taller del recurso. */
+	private static void exigirTallerDeTecnico(Usuario tecnico, String tallerId) {
+		if (tallerId == null || !tallerId.equals(tecnico.getTallerId())) {
+			throw sinPermiso();
+		}
 	}
 }

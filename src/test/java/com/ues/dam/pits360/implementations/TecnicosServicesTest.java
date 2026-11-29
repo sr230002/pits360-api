@@ -11,14 +11,18 @@ import static org.mockito.Mockito.when;
 import java.util.List;
 import java.util.Optional;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
+import com.ues.dam.pits360.configs.RoleAuthorities;
 import com.ues.dam.pits360.dtos.TecnicoRequest;
 import com.ues.dam.pits360.dtos.TecnicoUpdateRequest;
 import com.ues.dam.pits360.entities.Usuario;
@@ -45,6 +49,26 @@ class TecnicosServicesTest {
 
 	@InjectMocks
 	private UsuariosServicesImpl service;
+
+	private static final String ADMIN_EMAIL = "admin@x.com";
+
+	@AfterEach
+	void limpiarContexto() {
+		SecurityContextHolder.clearContext();
+	}
+
+	/** Admin de sucursal autenticado: el JwtFilter deja el email en el contexto. */
+	private void autenticarAdminDeTaller() {
+		autenticar(ADMIN_EMAIL, "admin");
+		when(usuarioRepository.findByEmail(ADMIN_EMAIL)).thenReturn(Optional.of(Usuario.builder()
+				.id("admin-1").email(ADMIN_EMAIL).rol("admin").tallerId(TALLER_ID).build()));
+	}
+
+	/** Autentica sin stub del repositorio (el servicio no lo consulta en ese caso). */
+	private void autenticar(String email, String rol) {
+		SecurityContextHolder.getContext().setAuthentication(
+				new UsernamePasswordAuthenticationToken(email, null, RoleAuthorities.desde(rol)));
+	}
 
 	private TecnicoRequest alta(String password) {
 		TecnicoRequest request = new TecnicoRequest();
@@ -167,6 +191,10 @@ class TecnicosServicesTest {
 
 	@Test
 	void updateConRolPromueveAAdminYPermiteRevertir() {
+		SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+				"root@x.com", null, RoleAuthorities.desde("super_admin")));
+		when(usuarioRepository.findByEmail("root@x.com")).thenReturn(Optional.of(Usuario.builder()
+				.id("root-1").email("root@x.com").rol("super_admin").build()));
 		Usuario cliente = Usuario.builder()
 				.id(ID)
 				.nombre("Ana")
@@ -188,8 +216,21 @@ class TecnicosServicesTest {
 	}
 
 	@Test
-	void updateConRolInvalidoLanza400() {
+	void adminDeTallerNoPromueveAAdmin403() {
+		autenticarAdminDeTaller();
 		when(usuarioRepository.findById(ID)).thenReturn(Optional.of(tecnico("tecnico")));
+
+		TecnicoUpdateRequest promover = new TecnicoUpdateRequest();
+		promover.setRol("admin");
+
+		assertThatThrownBy(() -> service.actualizarTecnico(ID, promover))
+				.isInstanceOf(ApiException.class)
+				.satisfies(e -> assertThat(((ApiException) e).getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
+		verify(usuarioRepository, never()).save(any());
+	}
+
+	@Test
+	void updateConRolInvalidoLanza400() {		when(usuarioRepository.findById(ID)).thenReturn(Optional.of(tecnico("tecnico")));
 
 		TecnicoUpdateRequest request = new TecnicoUpdateRequest();
 		request.setRol("superadmin");
@@ -214,5 +255,184 @@ class TecnicosServicesTest {
 		when(usuarioRepository.findByRol("tecnico")).thenReturn(todos);
 
 		assertThat(service.getAll("tecnico", null)).containsExactlyElementsOf(todos);
+	}
+
+	@Test
+	void adminConTallerSoloListaTecnicosDeSuTaller() {
+		autenticarAdminDeTaller();
+		List<Usuario> tecnicos = List.of(tecnico("tecnico"));
+		when(usuarioRepository.findByRolAndTallerId("tecnico", TALLER_ID)).thenReturn(tecnicos);
+
+		assertThat(service.getAll("tecnico", null)).containsExactlyElementsOf(tecnicos);
+	}
+
+	@Test
+	void adminConTallerNoListaClientes() {
+		autenticarAdminDeTaller();
+
+		assertThat(service.getAll("cliente", null)).isEmpty();
+	}
+
+	@Test
+	void adminConTallerNoListaUsuariosDeOtroTaller() {
+		autenticarAdminDeTaller();
+
+		assertThatThrownBy(() -> service.getAll("tecnico", "taller-2"))
+				.isInstanceOf(ApiException.class)
+				.satisfies(e -> assertThat(((ApiException) e).getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
+	}
+
+	@Test
+	void adminConTallerCreaTecnicoSoloEnSuTaller() {
+		autenticarAdminDeTaller();
+		when(usuarioRepository.existsByEmail("tecnico@x.com")).thenReturn(false);
+
+		TecnicoRequest request = alta("secreta1");
+		request.setTallerId("taller-2");
+
+		assertThatThrownBy(() -> service.crearTecnico(request))
+				.isInstanceOf(ApiException.class)
+				.satisfies(e -> assertThat(((ApiException) e).getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
+		verify(usuarioRepository, never()).save(any());
+	}
+
+	@Test
+	void adminConTallerFuerzaSuTallerAlCrearTecnico() {
+		autenticarAdminDeTaller();
+		when(usuarioRepository.existsByEmail("tecnico@x.com")).thenReturn(false);
+		when(tallerRepository.existsById(TALLER_ID)).thenReturn(true);
+		when(passwordEncoder.encode("secreta1")).thenReturn("hash-bcrypt");
+		when(usuarioRepository.save(any(Usuario.class))).thenAnswer(inv -> inv.getArgument(0));
+
+		TecnicoRequest request = alta("secreta1");
+		request.setTallerId(" ");
+
+		assertThat(service.crearTecnico(request).getTallerId()).isEqualTo(TALLER_ID);
+	}
+
+	@Test
+	void adminConTallerNoLeeUsuarioDeOtroTaller() {
+		autenticarAdminDeTaller();
+		when(usuarioRepository.findById(ID)).thenReturn(Optional.of(Usuario.builder()
+				.id(ID).email("otro@x.com").rol("tecnico").tallerId("taller-2").build()));
+
+		assertThatThrownBy(() -> service.getById(ID))
+				.isInstanceOf(ApiException.class)
+				.satisfies(e -> assertThat(((ApiException) e).getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
+	}
+
+	@Test
+	void adminConTallerLeeUsuarioDeSuTaller() {
+		autenticarAdminDeTaller();
+		when(usuarioRepository.findById(ID)).thenReturn(Optional.of(tecnico("tecnico")));
+
+		assertThat(service.getById(ID).getTallerId()).isEqualTo(TALLER_ID);
+	}
+
+	@Test
+	void adminConTallerLeeClienteSinTaller() {
+		autenticar(ADMIN_EMAIL, "admin");
+		when(usuarioRepository.findById(ID)).thenReturn(Optional.of(Usuario.builder()
+				.id(ID).nombre("Cliente").email("cliente@x.com").rol("cliente").build()));
+
+		assertThat(service.getById(ID).getNombre()).isEqualTo("Cliente");
+	}
+
+	@Test
+	void adminConTallerEditaClienteSinTaller() {
+		autenticarAdminDeTaller();
+		Usuario cliente = Usuario.builder()
+				.id(ID)
+				.nombre("Cliente")
+				.email("cliente@x.com")
+				.passwordHash("hash-viejo")
+				.rol("cliente")
+				.build();
+		when(usuarioRepository.findById(ID)).thenReturn(Optional.of(cliente));
+		when(usuarioRepository.save(any(Usuario.class))).thenAnswer(inv -> inv.getArgument(0));
+
+		TecnicoUpdateRequest request = new TecnicoUpdateRequest();
+		request.setNombre(" Cliente Dos ");
+		request.setRol("cliente");
+
+		Usuario actualizado = service.actualizarTecnico(ID, request);
+
+		assertThat(actualizado.getNombre()).isEqualTo("Cliente Dos");
+		assertThat(actualizado.getTallerId()).isNull();
+		assertThat(actualizado.getRol()).isEqualTo("cliente");
+	}
+
+	@Test
+	void superAdminCreaAdminLigadoATaller() {
+		autenticar("root@x.com", "super_admin");
+		when(usuarioRepository.findByEmail("root@x.com")).thenReturn(Optional.of(Usuario.builder()
+				.id("root-1").email("root@x.com").rol("super_admin").build()));
+		when(usuarioRepository.existsByEmail("tecnico@x.com")).thenReturn(false);
+		when(tallerRepository.existsById(TALLER_ID)).thenReturn(true);
+		when(passwordEncoder.encode("secreta1")).thenReturn("hash-bcrypt");
+		when(usuarioRepository.save(any(Usuario.class))).thenAnswer(inv -> inv.getArgument(0));
+
+		TecnicoRequest request = alta("secreta1");
+		request.setRol(" Admin ");
+
+		Usuario creado = service.crearTecnico(request);
+
+		assertThat(creado.getRol()).isEqualTo("admin");
+		assertThat(creado.getTallerId()).isEqualTo(TALLER_ID);
+		verify(usuarioRepository).save(any(Usuario.class));
+	}
+
+	@Test
+	void adminDeTallerNoCreaAdmin403() {
+		autenticar(ADMIN_EMAIL, "admin");
+
+		TecnicoRequest request = alta("secreta1");
+		request.setRol("admin");
+
+		assertThatThrownBy(() -> service.crearTecnico(request))
+				.isInstanceOf(ApiException.class)
+				.satisfies(e -> assertThat(((ApiException) e).getStatus()).isEqualTo(HttpStatus.FORBIDDEN));
+		verify(usuarioRepository, never()).save(any());
+	}
+
+	@Test
+	void altaSinRolSigueSiendoTecnico() {
+		when(usuarioRepository.existsByEmail("tecnico@x.com")).thenReturn(false);
+		when(tallerRepository.existsById(TALLER_ID)).thenReturn(true);
+		when(passwordEncoder.encode("secreta1")).thenReturn("hash-bcrypt");
+		when(usuarioRepository.save(any(Usuario.class))).thenAnswer(inv -> inv.getArgument(0));
+
+		TecnicoRequest request = alta("secreta1");
+		request.setRol(null);
+
+		assertThat(service.crearTecnico(request).getRol()).isEqualTo("tecnico");
+	}
+
+	@Test
+	void altaConRolInvalidoDevuelve400() {
+		TecnicoRequest request = alta("secreta1");
+		request.setRol("super_admin");
+
+		assertThatThrownBy(() -> service.crearTecnico(request))
+				.isInstanceOf(ApiException.class)
+				.satisfies(e -> assertThat(((ApiException) e).getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+		verify(usuarioRepository, never()).save(any());
+	}
+
+	@Test
+	void altaDeAdminConTallerInexistenteDevuelve400() {
+		autenticar("root@x.com", "super_admin");
+		when(usuarioRepository.findByEmail("root@x.com")).thenReturn(Optional.of(Usuario.builder()
+				.id("root-1").email("root@x.com").rol("super_admin").build()));
+		when(usuarioRepository.existsByEmail("tecnico@x.com")).thenReturn(false);
+		when(tallerRepository.existsById(TALLER_ID)).thenReturn(false);
+
+		TecnicoRequest request = alta("secreta1");
+		request.setRol("admin");
+
+		assertThatThrownBy(() -> service.crearTecnico(request))
+				.isInstanceOf(ApiException.class)
+				.satisfies(e -> assertThat(((ApiException) e).getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+		verify(usuarioRepository, never()).save(any());
 	}
 }

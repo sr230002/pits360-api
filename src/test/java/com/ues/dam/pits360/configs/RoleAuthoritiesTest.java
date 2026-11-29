@@ -33,6 +33,11 @@ class RoleAuthoritiesTest {
 	}
 
 	@Test
+	void superAdminProduceRoleAdminYRoleSuperAdmin() {
+		assertThat(nombres("super_admin")).containsExactly("ROLE_ADMIN", "ROLE_SUPER_ADMIN");
+	}
+
+	@Test
 	void normalizaEspaciosYMayusculas() {
 		assertThat(nombres(" ADMIN ")).containsExactly("ROLE_ADMIN");
 	}

@@ -17,12 +17,14 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.ues.dam.pits360.configs.RoleAuthorities;
 import com.ues.dam.pits360.dtos.ApiResponse;
+import com.ues.dam.pits360.dtos.ConvertirCitaRequest;
 import com.ues.dam.pits360.entities.Cita;
 import com.ues.dam.pits360.entities.Orden;
 import com.ues.dam.pits360.services.CitasServices;
 import com.ues.dam.pits360.utilities.HandlerResponse;
 import com.ues.dam.pits360.validations.OnUpdate;
 
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
 /**
@@ -99,12 +101,13 @@ public class CitasControllers {
 		return HandlerResponse.ok(citasServices.rechazar(id), "Cita rechazada");
 	}
 
-	/** 201 con la orden creada a partir de la cita · 404/409. */
+	/** 201 con la orden creada a partir de la cita · 400 si falta el técnico · 404/409. */
 	@PostMapping("/{id}/convertir")
 	@PreAuthorize("hasRole('ADMIN')")
-	public ResponseEntity<ApiResponse<Orden>> convertir(@PathVariable String id) {
-		return HandlerResponse.created(citasServices.convertir(id, RoleAuthorities.emailAutenticado()),
-				"Orden creada a partir de la cita");
+	public ResponseEntity<ApiResponse<Orden>> convertir(@PathVariable String id,
+			@Valid @RequestBody ConvertirCitaRequest request) {
+		return HandlerResponse.created(citasServices.convertir(id, request.getTecnicoId(),
+				RoleAuthorities.emailAutenticado()), "Orden creada a partir de la cita");
 	}
 
 	/** 200 con la cita cancelada · 403 si no es suya · 404/409. */

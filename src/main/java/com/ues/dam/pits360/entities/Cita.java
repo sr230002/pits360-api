@@ -4,6 +4,7 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import jakarta.persistence.Transient;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 
@@ -58,4 +59,19 @@ public class Cita {
 	/** Servicio reservado; opcional mientras haya filas legacy. */
 	@Column(name = "servicio_id", length = 36)
 	private String servicioId;
+
+	/**
+	 * Estado real de la orden de trabajo nacida de esta cita; calculado en la
+	 * lectura a partir de {@code ordenes.cita_id}, no es columna.
+	 */
+	@Transient
+	private String estadoOrden;
+
+	/** Id de la orden de esa cita (0 o 1); calculado en la lectura. */
+	@Transient
+	private String ordenId;
+
+	/** Foto del cliente; calculada en la lectura desde {@code usuarios.foto_url}. */
+	@Transient
+	private String clienteFotoUrl;
 }

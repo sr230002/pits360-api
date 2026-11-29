@@ -1,6 +1,7 @@
 package com.ues.dam.pits360.implementations;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -15,6 +16,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import com.ues.dam.pits360.configs.AdminScope;
 import com.ues.dam.pits360.configs.RoleAuthorities;
 import com.ues.dam.pits360.entities.Adjunto;
 import com.ues.dam.pits360.entities.Orden;
@@ -40,8 +42,8 @@ import lombok.extern.slf4j.Slf4j;
  *
  * <p>
  * Reglas de blindaje del free-tier: 5 MB máximo por archivo, tipos
- * {@code image/jpeg|png|webp} y {@code application/pdf} únicamente, máximo 20
- * adjuntos por orden y una sola foto por vehículo (el reemplazo sube el nuevo
+ * {@code image/jpeg|png|webp|heic|heif} y {@code application/pdf} únicamente,
+ * máximo 20 adjuntos por orden y una sola foto por vehículo (el reemplazo sube el nuevo
  * primero y destruye el viejo después, para no perder la foto si algo falla
  * a mitad de camino).
  */
@@ -53,8 +55,11 @@ public class AdjuntoServicesImpl implements AdjuntoServices {
 	private static final long MAX_TAMANO_BYTES = 5L * 1024 * 1024;
 	private static final int MAX_ADJUNTOS_POR_ORDEN = 20;
 	private static final String SIN_PERMISO = "No tienes permisos para este recurso";
-	private static final Set<String> CONTENT_TYPES_PERMITIDOS =
-			Set.of("image/jpeg", "image/png", "image/webp", "application/pdf");
+	/** Con la orden cerrada no se admiten adjuntos nuevos. */
+	private static final Set<String> ORDEN_CERRADA =
+			Set.of("TERMINADA", "PAGADA", "FINALIZADA", "CANCELADA");
+	private static final Set<String> CONTENT_TYPES_PERMITIDOS = Set.of("image/jpeg",
+			"image/png", "image/webp", "image/heic", "image/heif", "application/pdf");
 
 	private final AdjuntoRepository adjuntoRepository;
 	private final OrdenAdjuntoRepository ordenAdjuntoRepository;
@@ -92,7 +97,13 @@ public class AdjuntoServicesImpl implements AdjuntoServices {
 			Orden orden = ordenRepository.findById(ordenId.trim())
 					.orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND,
 							"Orden no encontrada: " + ordenId));
-			exigirPermiso(esAdmin(usuario) || esDueno(usuario, orden));
+			exigirPermiso(puedeGestionarOrden(usuario, orden));
+			String estado = orden.getEstado() == null ? ""
+					: orden.getEstado().trim().toUpperCase(Locale.ROOT);
+			if (ORDEN_CERRADA.contains(estado)) {
+				throw new ApiException(HttpStatus.CONFLICT,
+						"No se pueden subir adjuntos a una orden " + estado);
+			}
 		}
 
 		// El límite de 20 por orden se comprueba antes de subir: fuera del
@@ -167,7 +178,7 @@ public class AdjuntoServicesImpl implements AdjuntoServices {
 	public List<OrdenAdjunto> listarPorOrden(String ordenId) {
 		ordenRepository.findById(ordenId).ifPresent(orden -> {
 			Usuario usuario = usuarioAutenticado();
-			exigirPermiso(esAdmin(usuario) || esDueno(usuario, orden));
+			exigirPermiso(puedeGestionarOrden(usuario, orden));
 		});
 		List<OrdenAdjunto> filas = ordenAdjuntoRepository.findByOrdenId(ordenId);
 		if (filas.isEmpty()) {
@@ -193,7 +204,7 @@ public class AdjuntoServicesImpl implements AdjuntoServices {
 				.findById(adjunto.getVehiculoId()).map(v -> esDueno(usuario, v)).orElse(false);
 		boolean duenoOrden = adjunto.getOrdenId() != null && ordenRepository
 				.findById(adjunto.getOrdenId()).map(o -> esDuenoDeLaOrden(usuario, o)).orElse(false);
-		exigirPermiso(esAdmin(usuario) || duenoVehiculo || duenoOrden);
+		exigirPermiso(adminPuedeEliminar(usuario, adjunto) || duenoVehiculo || duenoOrden);
 		limpiarPivote(adjuntoId);
 		adjuntoRepository.delete(adjunto);
 		// Cloudinary va al final: si la BD falla el row queda y se reintenta;
@@ -229,7 +240,7 @@ public class AdjuntoServicesImpl implements AdjuntoServices {
 	}
 
 	private static boolean esAdmin(Usuario usuario) {
-		return "admin".equals(RoleAuthorities.normalizar(usuario.getRol()));
+		return RoleAuthorities.esAdmin(usuario.getRol());
 	}
 
 	private static boolean esDueno(Usuario usuario, Vehiculo vehiculo) {
@@ -240,6 +251,30 @@ public class AdjuntoServicesImpl implements AdjuntoServices {
 	private static boolean esDueno(Usuario usuario, Orden orden) {
 		return Objects.equals(usuario.getId(), orden.getUsuarioId())
 				|| Objects.equals(usuario.getId(), orden.getTecnicoId());
+	}
+
+	/** Dueño de la orden o admin con alcance: scoped solo si la orden es de su taller. */
+	private static boolean puedeGestionarOrden(Usuario usuario, Orden orden) {
+		return esDueno(usuario, orden) || (esAdmin(usuario)
+				&& AdminScope.permite(AdminScope.tallerDelAdmin(usuario), orden.getTallerId()));
+	}
+
+	/**
+	 * DELETE por admin: si el adjunto cuelga de una orden, debe ser de su taller.
+	 * Los adjuntos solo de vehículo no tienen taller identificable: solo un admin
+	 * global o super_admin los borra.
+	 */
+	private boolean adminPuedeEliminar(Usuario usuario, Adjunto adjunto) {
+		if (!esAdmin(usuario)) {
+			return false;
+		}
+		if (adjunto.getOrdenId() == null) {
+			// Foto de vehiculo sin orden: no hay taller que acote, solo admin global.
+			return AdminScope.tallerDelAdmin(usuario).isEmpty();
+		}
+		return ordenRepository.findById(adjunto.getOrdenId())
+				.map(o -> AdminScope.permite(AdminScope.tallerDelAdmin(usuario), o.getTallerId()))
+				.orElse(true);
 	}
 
 	/** Solo el cliente dueño (sin el técnico): regla del DELETE. */
@@ -265,7 +300,7 @@ public class AdjuntoServicesImpl implements AdjuntoServices {
 		String contentType = file.getContentType() == null ? "" : file.getContentType().toLowerCase();
 		if (!CONTENT_TYPES_PERMITIDOS.contains(contentType)) {
 			throw new ApiException(HttpStatus.BAD_REQUEST,
-					"Tipo de archivo no permitido. Solo image/jpeg, image/png, image/webp y application/pdf.");
+					"Tipo de archivo no permitido. Solo image/jpeg, image/png, image/webp, image/heic, image/heif y application/pdf.");
 		}
 		return contentType.startsWith("image/") ? "imagen" : "pdf";
 	}

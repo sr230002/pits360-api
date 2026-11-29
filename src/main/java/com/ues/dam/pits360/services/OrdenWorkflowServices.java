@@ -42,6 +42,16 @@ public interface OrdenWorkflowServices {
 	Orden cancelar(String ordenId, String nota, String emailAdmin);
 
 	/**
+	 * Añade una nota a la orden sin cambiar de estado. Permitido en
+	 * {@code ASIGNADA} y {@code EN_PROCESO} (y {@code RECIBIDA} solo para un
+	 * admin). Solo el técnico asignado o un admin.
+	 *
+	 * @throws com.ues.dam.pits360.exceptions.ApiException 403 si no es el
+	 *         técnico asignado ni un admin, 409 si el estado ya no admite notas
+	 */
+	Orden nota(String ordenId, String texto, String email, String rol);
+
+	/**
 	 * Historial cronológico de la orden, visible para su cliente, su técnico o un admin.
 	 *
 	 * @throws com.ues.dam.pits360.exceptions.ApiException 404 si no existe, 403 si no es visible

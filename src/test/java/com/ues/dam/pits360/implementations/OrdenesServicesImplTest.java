@@ -3,6 +3,8 @@ package com.ues.dam.pits360.implementations;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
@@ -134,5 +136,40 @@ class OrdenesServicesImplTest {
 
 		assertThat(service.getByVehiculo("v-9", EMAIL, "admin")).containsExactlyElementsOf(ordenes);
 		assertThat(service.getByTecnico("t-9", EMAIL, "admin")).containsExactlyElementsOf(ordenes);
+	}
+
+	@Test
+	void adminConTallerSoloListaOrdenesDeSuTaller() {
+		List<Orden> propias = List.of(orden("o-1"));
+		when(usuarioRepository.findByEmail(EMAIL)).thenReturn(Optional.of(adminDeTaller("t-1")));
+		when(ordenRepository.findByTallerId("t-1")).thenReturn(propias);
+
+		assertThat(service.getAll(EMAIL, "admin")).containsExactlyElementsOf(propias);
+		verify(ordenRepository).findByTallerId("t-1");
+		verify(ordenRepository, never()).findAll();
+	}
+
+	@Test
+	void adminSinTallerSigueViendoTodasLasOrdenes() {
+		List<Orden> todas = List.of(orden("o-1"));
+		when(usuarioRepository.findByEmail(EMAIL)).thenReturn(Optional.of(usuario("a-1", "admin")));
+		when(ordenRepository.findAll()).thenReturn(todas);
+
+		assertThat(service.getAll(EMAIL, "admin")).containsExactlyElementsOf(todas);
+	}
+
+	@Test
+	void adminConTallerFiltraOrdenesDeVehiculoDeOtroTaller() {
+		Orden propia = orden("o-1");
+		Orden ajena = Orden.builder().id("o-2").numero("ORD-2").estado("RECIBIDA")
+				.vehiculoId("v-1").tallerId("t-2").total(0.0).build();
+		when(usuarioRepository.findByEmail(EMAIL)).thenReturn(Optional.of(adminDeTaller("t-1")));
+		when(ordenRepository.findByVehiculoId("v-1")).thenReturn(List.of(propia, ajena));
+
+		assertThat(service.getByVehiculo("v-1", EMAIL, "admin")).containsExactly(propia);
+	}
+
+	private static Usuario adminDeTaller(String tallerId) {
+		return Usuario.builder().id("a-1").email(EMAIL).rol("admin").tallerId(tallerId).build();
 	}
 }

@@ -3,8 +3,9 @@ package com.ues.dam.pits360.dtos;
 import lombok.Data;
 
 /**
- * Alta de un técnico por parte del admin. El rol lo fija el servidor
- * ({@code tecnico}) y el id se genera con UUID; ambos se ignoran si llegan.
+ * Alta de staff por parte del admin: {@code tecnico} (por defecto) o
+ * {@code admin}, este último solo si lo concede un super_admin. El id se genera
+ * con UUID y se ignora si llega.
  */
 @Data
 public class TecnicoRequest {
@@ -14,4 +15,6 @@ public class TecnicoRequest {
 	private String password;
 	private String telefono;
 	private String tallerId;
+	/** {@code admin} o {@code tecnico}; nulo equivale a {@code tecnico}. */
+	private String rol;
 }

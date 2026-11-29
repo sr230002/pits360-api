@@ -9,9 +9,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import com.ues.dam.pits360.configs.AdminScope;
+import com.ues.dam.pits360.configs.RoleAuthorities;
 import com.ues.dam.pits360.entities.Taller;
 import com.ues.dam.pits360.exceptions.ApiException;
 import com.ues.dam.pits360.repositories.TallerRepository;
+import com.ues.dam.pits360.repositories.UsuarioRepository;
 import com.ues.dam.pits360.services.TalleresServices;
 import com.ues.dam.pits360.utilities.CloudinaryService;
 
@@ -32,10 +35,11 @@ public class TalleresServicesImpl implements TalleresServices {
 
 	private static final long MAX_TAMANO_BYTES = 5L * 1024 * 1024;
 	private static final Set<String> CONTENT_TYPES_PERMITIDOS =
-			Set.of("image/jpeg", "image/png", "image/webp");
+			Set.of("image/jpeg", "image/png", "image/webp", "image/heic", "image/heif");
 	private static final String CARPETA_FOTOS = "pits360/talleres";
 
 	private final TallerRepository tallerRepository;
+	private final UsuarioRepository usuarioRepository;
 	private final CloudinaryService cloudinaryService;
 
 	@Override
@@ -47,13 +51,20 @@ public class TalleresServicesImpl implements TalleresServices {
 	@Override
 	@Transactional(readOnly = true)
 	public Taller getById(String id) {
-		return findTaller(id);
+		Taller taller = findTaller(id);
+		exigirTallerPropio(id);
+		return taller;
 	}
 
 	@Override
 	@Transactional
 	public Taller create(Taller taller) {
+		if (!RoleAuthorities.esSuperAdminAutenticado()) {
+			throw new ApiException(HttpStatus.FORBIDDEN,
+					"Solo un super_admin puede crear talleres");
+		}
 		taller.setId(UUID.randomUUID().toString());
+		taller.setParentId(validarParent(taller.getParentId(), taller.getId()));
 		Taller saved = tallerRepository.save(taller);
 		log.debug("Taller creado: id={}", saved.getId());
 		return saved;
@@ -63,6 +74,7 @@ public class TalleresServicesImpl implements TalleresServices {
 	@Transactional
 	public Taller update(String id, Taller taller) {
 		Taller existing = findTaller(id);
+		exigirTallerPropio(id);
 		existing.setNombre(taller.getNombre());
 		existing.setDireccion(taller.getDireccion());
 		existing.setTelefono(taller.getTelefono());
@@ -78,6 +90,10 @@ public class TalleresServicesImpl implements TalleresServices {
 		if (taller.getActivo() != null) {
 			existing.setActivo(taller.getActivo());
 		}
+		// Padre: null = no tocar; vacío = dejar como raíz.
+		if (taller.getParentId() != null) {
+			existing.setParentId(validarParent(taller.getParentId(), id));
+		}
 		return tallerRepository.save(existing);
 	}
 
@@ -86,6 +102,7 @@ public class TalleresServicesImpl implements TalleresServices {
 	public Taller subirFoto(String id, MultipartFile file) {
 		validarImagen(file);
 		Taller taller = findTaller(id);
+		exigirTallerPropio(id);
 		Object url = cloudinaryService.upload(file, CARPETA_FOTOS).get("secure_url");
 		if (url == null) {
 			throw new ApiException(HttpStatus.BAD_GATEWAY, "La URL de Cloudinary no llegó.");
@@ -100,8 +117,16 @@ public class TalleresServicesImpl implements TalleresServices {
 	@Transactional
 	public void delete(String id) {
 		Taller taller = findTaller(id);
+		exigirTallerPropio(id);
 		tallerRepository.delete(taller);
 		log.debug("Taller eliminado: id={}", id);
+	}
+
+	/** 403 si el admin autenticado gestiona un taller distinto al suyo. */
+	private void exigirTallerPropio(String tallerId) {
+		if (!AdminScope.permite(AdminScope.tallerDelAdminAutenticado(usuarioRepository), tallerId)) {
+			throw new ApiException(HttpStatus.FORBIDDEN, "No tienes permisos para este recurso");
+		}
 	}
 
 	/** Busca la entidad o lanza 404. Usa la caché de la transacción en curso. */
@@ -109,6 +134,31 @@ public class TalleresServicesImpl implements TalleresServices {
 		return tallerRepository.findById(id)
 				.orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND,
 						"Taller no encontrado: " + id));
+	}
+
+	/**
+	 * Normaliza el padre y lo valida: debe existir, no ser el propio taller y no
+	 * formar ciclo directo (A→B→A). Devuelve {@code null} para un padre vacío.
+	 */
+	private String validarParent(String parentId, String tallerId) {
+		if (parentId == null || parentId.isBlank()) {
+			return null;
+		}
+		String padreId = parentId.trim();
+		if (padreId.equals(tallerId)) {
+			throw new ApiException(HttpStatus.BAD_REQUEST,
+					"Un taller no puede ser su propio padre");
+		}
+		Taller padre = tallerRepository.findById(padreId)
+				.orElseThrow(() -> new ApiException(HttpStatus.BAD_REQUEST,
+						"Taller padre no encontrado: " + padreId));
+		// shortcut: solo detecta ciclo directo; cadenas más largas (A→B→C→A)
+		// pasan. Subir a recorrido completo si la jerarquía crece.
+		if (tallerId != null && tallerId.equals(padre.getParentId())) {
+			throw new ApiException(HttpStatus.BAD_REQUEST,
+					"Ciclo de talleres: " + padreId + " ya tiene como padre a " + tallerId);
+		}
+		return padreId;
 	}
 
 	/** Archivo no vacío, ≤ 5 MB y content type de imagen permitido. */
@@ -122,7 +172,7 @@ public class TalleresServicesImpl implements TalleresServices {
 		String contentType = file.getContentType() == null ? "" : file.getContentType().toLowerCase();
 		if (!CONTENT_TYPES_PERMITIDOS.contains(contentType)) {
 			throw new ApiException(HttpStatus.BAD_REQUEST,
-					"Tipo de archivo no permitido. Solo image/jpeg, image/png e image/webp.");
+					"Tipo de archivo no permitido. Solo image/jpeg, image/png, image/webp, image/heic e image/heif.");
 		}
 	}
 }

@@ -14,28 +14,49 @@ import com.ues.dam.pits360.exceptions.ApiException;
 
 /**
  * Traducción entre el rol de la tabla {@code usuarios} ({@code cliente},
- * {@code tecnico}, {@code admin}) y las authorities de Spring Security.
+ * {@code tecnico}, {@code admin}, {@code super_admin}) y las authorities de
+ * Spring Security.
  *
  * <p>
  * El JWT no lleva el rol como claim: el {@code JwtFilter} lo relee de la base
  * en cada petición, así que un cambio de rol surte efecto sin volver a emitir
  * el token. Un rol nulo o desconocido deja al usuario autenticado sin
  * authorities y, por tanto, sin acceso a los endpoints con {@code @PreAuthorize}.
+ *
+ * <p>
+ * {@code super_admin} arrastra {@code ROLE_ADMIN}: hereda todos los endpoints ya
+ * existentes. {@code ROLE_ADMIN} va primero para que {@link #rolAutenticado()}
+ * lo siga reportando como {@code admin}.
  */
 public final class RoleAuthorities {
 
-	private static final Map<String, String> ROLES = Map.of(
-			"cliente", "ROLE_CLIENTE",
-			"tecnico", "ROLE_TECNICO",
-			"admin", "ROLE_ADMIN");
+	private static final Map<String, List<String>> ROLES = Map.of(
+			"cliente", List.of("ROLE_CLIENTE"),
+			"tecnico", List.of("ROLE_TECNICO"),
+			"admin", List.of("ROLE_ADMIN"),
+			"super_admin", List.of("ROLE_ADMIN", "ROLE_SUPER_ADMIN"));
 
 	private RoleAuthorities() {
 	}
 
 	/** Authorities del rol; lista vacía si el rol es nulo, blank o desconocido. */
 	public static List<GrantedAuthority> desde(String rol) {
-		String authority = ROLES.get(normalizar(rol));
-		return authority == null ? List.of() : List.of(new SimpleGrantedAuthority(authority));
+		return ROLES.getOrDefault(normalizar(rol), List.of()).stream()
+				.<GrantedAuthority>map(SimpleGrantedAuthority::new)
+				.toList();
+	}
+
+	/** {@code true} para {@code admin} y {@code super_admin}. */
+	public static boolean esAdmin(String rol) {
+		String normalizado = normalizar(rol);
+		return "admin".equals(normalizado) || "super_admin".equals(normalizado);
+	}
+
+	/** {@code true} si las authorities del contexto incluyen {@code ROLE_SUPER_ADMIN}. */
+	public static boolean esSuperAdminAutenticado() {
+		Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+		return auth != null && auth.getAuthorities() != null && auth.getAuthorities().stream()
+				.anyMatch(a -> "ROLE_SUPER_ADMIN".equals(a.getAuthority()));
 	}
 
 	/** {@code " ADMIN "} y {@code "ROLE_ADMIN"} → {@code "admin"}; desconocido → {@code ""}. */

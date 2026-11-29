@@ -1,8 +1,11 @@
 package com.ues.dam.pits360.implementations;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -32,6 +35,12 @@ import lombok.extern.slf4j.Slf4j;
 @Service
 @RequiredArgsConstructor
 public class VehiculosServicesImpl implements VehiculosServices {
+
+	/** Combustibles aceptados; se guardan en mayúsculas. */
+	private static final Set<String> COMBUSTIBLES = Set.of("GASOLINA", "DIESEL", "ELECTRICO", "HIBRIDO");
+
+	/** ISO 3779: 17 alfanuméricos sin I, O ni Q. */
+	private static final Pattern VIN = Pattern.compile("^[A-HJ-NPR-Z0-9]{17}$");
 
 	private final VehiculoRepository vehiculoRepository;
 	private final UsuarioRepository usuarioRepository;
@@ -78,6 +87,7 @@ public class VehiculosServicesImpl implements VehiculosServices {
 	@Override
 	@Transactional
 	public Vehiculo create(Vehiculo vehiculo, String email, String rol) {
+		normalizarCombustibleYVin(vehiculo);
 		vehiculo.setId(UUID.randomUUID().toString());
 		vehiculo.setUsuarioId(usuarioAutenticado(email).getId());
 		Vehiculo saved = vehiculoRepository.save(vehiculo);
@@ -90,11 +100,14 @@ public class VehiculosServicesImpl implements VehiculosServices {
 	public Vehiculo update(String id, Vehiculo vehiculo, String email, String rol) {
 		Vehiculo existing = findVehiculo(id);
 		exigirDuenioOSerAdmin(existing, email, rol, "No puedes modificar un vehículo que no es tuyo");
+		normalizarCombustibleYVin(vehiculo);
 		existing.setPlaca(vehiculo.getPlaca());
 		existing.setMarca(vehiculo.getMarca());
 		existing.setModelo(vehiculo.getModelo());
 		existing.setAnio(vehiculo.getAnio());
 		existing.setKilometraje(vehiculo.getKilometraje());
+		existing.setCombustible(vehiculo.getCombustible());
+		existing.setVin(vehiculo.getVin());
 		return vehiculoRepository.save(existing);
 	}
 
@@ -112,6 +125,35 @@ public class VehiculosServicesImpl implements VehiculosServices {
 		return vehiculoRepository.findById(id)
 				.orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND,
 						"Vehiculo no encontrado: " + id));
+	}
+
+	/**
+	 * Normaliza {@code combustible} y {@code vin} a mayúsculas y sin espacios;
+	 * blank pasa a {@code null} (filas legacy). Lanza 400 si el valor no es
+	 * válido.
+	 */
+	private static void normalizarCombustibleYVin(Vehiculo vehiculo) {
+		String combustible = normalizar(vehiculo.getCombustible());
+		if (combustible != null && !COMBUSTIBLES.contains(combustible)) {
+			throw new ApiException(HttpStatus.BAD_REQUEST,
+					"El combustible debe ser GASOLINA, DIESEL, ELECTRICO o HIBRIDO");
+		}
+		vehiculo.setCombustible(combustible);
+
+		String vin = normalizar(vehiculo.getVin());
+		if (vin != null && !VIN.matcher(vin).matches()) {
+			throw new ApiException(HttpStatus.BAD_REQUEST,
+					"El VIN debe tener 17 caracteres alfanumericos (sin I, O, Q)");
+		}
+		vehiculo.setVin(vin);
+	}
+
+	/** Texto recortado en mayúsculas; blank o null quedan en {@code null}. */
+	private static String normalizar(String valor) {
+		if (valor == null || valor.isBlank()) {
+			return null;
+		}
+		return valor.trim().toUpperCase(Locale.ROOT);
 	}
 
 	/** Vehículos de las órdenes asignadas al técnico, sin ids repetidos. */

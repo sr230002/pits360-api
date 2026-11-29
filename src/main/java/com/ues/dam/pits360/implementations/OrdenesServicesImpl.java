@@ -1,12 +1,14 @@
 package com.ues.dam.pits360.implementations;
 
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.ues.dam.pits360.configs.AdminScope;
 import com.ues.dam.pits360.configs.RoleAuthorities;
 import com.ues.dam.pits360.entities.Orden;
 import com.ues.dam.pits360.entities.Usuario;
@@ -40,7 +42,9 @@ public class OrdenesServicesImpl implements OrdenesServices {
 		return switch (RoleAuthorities.normalizar(rol)) {
 			case "cliente" -> ordenRepository.findByUsuarioId(usuario.getId());
 			case "tecnico" -> ordenRepository.findByTecnicoId(usuario.getId());
-			case "admin" -> ordenRepository.findAll();
+			case "admin" -> AdminScope.tallerDelAdmin(usuario)
+					.map(ordenRepository::findByTallerId)
+					.orElseGet(ordenRepository::findAll);
 			default -> throw sinPermiso();
 		};
 	}
@@ -61,9 +65,7 @@ public class OrdenesServicesImpl implements OrdenesServices {
 					throw sinPermiso();
 				}
 			}
-			case "admin" -> {
-				// acceso total
-			}
+			case "admin" -> exigirTaller(AdminScope.tallerDelAdmin(usuario), orden.getTallerId());
 			default -> throw sinPermiso();
 		}
 		return orden;
@@ -79,6 +81,7 @@ public class OrdenesServicesImpl implements OrdenesServices {
 	@Override
 	@Transactional
 	public Orden create(Orden orden) {
+		exigirTaller(AdminScope.tallerDelAdminAutenticado(usuarioRepository), orden.getTallerId());
 		orden.setId(UUID.randomUUID().toString());
 		return ordenRepository.save(orden);
 	}
@@ -94,6 +97,9 @@ public class OrdenesServicesImpl implements OrdenesServices {
 	@Transactional
 	public Orden update(String id, Orden orden) {
 		Orden existente = findOrden(id);
+		Optional<String> tallerAdmin = AdminScope.tallerDelAdminAutenticado(usuarioRepository);
+		exigirTaller(tallerAdmin, existente.getTallerId());
+		exigirTaller(tallerAdmin, orden.getTallerId());
 		existente.setNumero(orden.getNumero());
 		existente.setVehiculoId(orden.getVehiculoId());
 		existente.setTallerId(orden.getTallerId());
@@ -119,6 +125,7 @@ public class OrdenesServicesImpl implements OrdenesServices {
 	@Transactional
 	public void delete(String id) {
 		Orden orden = findOrden(id);
+		exigirTaller(AdminScope.tallerDelAdminAutenticado(usuarioRepository), orden.getTallerId());
 		ordenRepository.delete(orden);
 		log.debug("Orden eliminada: id={}", id);
 	}
@@ -145,11 +152,11 @@ public class OrdenesServicesImpl implements OrdenesServices {
 				}
 			}
 			case "admin" -> {
-				// acceso total
+				// el filtro por taller se aplica al resultado
 			}
 			default -> throw sinPermiso();
 		}
-		return ordenRepository.findByVehiculoId(vehiculoId);
+		return filtrarPorAlcance(ordenRepository.findByVehiculoId(vehiculoId), usuario, normalizado);
 	}
 
 	@Override
@@ -164,11 +171,27 @@ public class OrdenesServicesImpl implements OrdenesServices {
 				}
 			}
 			case "admin" -> {
-				// acceso total
+				// el filtro por taller se aplica al resultado
 			}
 			default -> throw sinPermiso();
 		}
-		return ordenRepository.findByTecnicoId(tecnicoId);
+		return filtrarPorAlcance(ordenRepository.findByTecnicoId(tecnicoId), usuario, normalizado);
+	}
+
+	/** Listado completo del admin con taller: solo las órdenes de su taller. */
+	private static List<Orden> filtrarPorAlcance(List<Orden> ordenes, Usuario usuario, String rol) {
+		if (!"admin".equals(rol)) {
+			return ordenes;
+		}
+		Optional<String> tallerAdmin = AdminScope.tallerDelAdmin(usuario);
+		return ordenes.stream().filter(o -> AdminScope.permite(tallerAdmin, o.getTallerId())).toList();
+	}
+
+	/** 403 si el admin está scoped y la orden es de otro taller. */
+	private static void exigirTaller(Optional<String> tallerAdmin, String tallerId) {
+		if (!AdminScope.permite(tallerAdmin, tallerId)) {
+			throw sinPermiso();
+		}
 	}
 
 	/** Busca la entidad o lanza 404. Usa la caché de la transacción en curso. */

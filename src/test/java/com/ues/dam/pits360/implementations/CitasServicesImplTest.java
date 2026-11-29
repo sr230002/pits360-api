@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -21,9 +22,13 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
 
+import com.ues.dam.pits360.configs.RoleAuthorities;
 import com.ues.dam.pits360.entities.Cita;
 import com.ues.dam.pits360.entities.HorarioTaller;
+import com.ues.dam.pits360.entities.Orden;
 import com.ues.dam.pits360.entities.Servicio;
 import com.ues.dam.pits360.entities.Taller;
 import com.ues.dam.pits360.entities.Usuario;
@@ -74,6 +79,17 @@ class CitasServicesImplTest {
 
 	@InjectMocks
 	private CitasServicesImpl service;
+
+	@AfterEach
+	void limpiarContexto() {
+		SecurityContextHolder.clearContext();
+	}
+
+	/** Simula el usuario que deja el JwtFilter en el contexto. */
+	private void autenticarComo(String email, String rol) {
+		SecurityContextHolder.getContext().setAuthentication(
+				new UsernamePasswordAuthenticationToken(email, null, RoleAuthorities.desde(rol)));
+	}
 
 	@Test
 	void creaCitaConDuenioEstadoEIdDelServidor() {
@@ -318,8 +334,124 @@ class CitasServicesImplTest {
 		verify(citaRepository, never()).save(any(Cita.class));
 	}
 
-	private void stubUsuarioVehiculo() {
-		when(usuarioRepository.findByEmail(EMAIL)).thenReturn(Optional.of(usuario()));
+	@Test
+	void adminConTallerSoloListaCitasDeSuTaller() {
+		List<Cita> propias = List.of(citaPersistida("PROGRAMADA"));
+		when(usuarioRepository.findByEmail(EMAIL))
+				.thenReturn(Optional.of(Usuario.builder().id("a-1").email(EMAIL).rol("admin")
+						.tallerId(TALLER_ID).build()));
+		when(citaRepository.findByTallerId(TALLER_ID)).thenReturn(propias);
+
+		assertThat(service.getAll(null, EMAIL, "admin")).containsExactlyElementsOf(propias);
+		verify(citaRepository).findByTallerId(TALLER_ID);
+		verify(citaRepository, never()).findAll();
+	}
+
+	@Test
+	void adminSinTallerSigueViendoTodasLasCitas() {
+		List<Cita> todas = List.of(citaPersistida("PROGRAMADA"));
+		when(usuarioRepository.findByEmail(EMAIL)).thenReturn(Optional.of(
+				Usuario.builder().id("a-1").email(EMAIL).rol("admin").build()));
+		when(citaRepository.findAll()).thenReturn(todas);
+
+		assertThat(service.getAll(null, EMAIL, "admin")).containsExactlyElementsOf(todas);
+	}
+
+	@Test
+	void adminConTallerNoApruebaCitaDeOtroTaller() {
+		autenticarComo(EMAIL, "admin");
+		when(usuarioRepository.findByEmail(EMAIL)).thenReturn(Optional.of(
+				Usuario.builder().id("a-1").email(EMAIL).rol("admin").tallerId(TALLER_ID).build()));
+		when(citaRepository.findById("c-2")).thenReturn(Optional.of(Cita.builder().id("c-2")
+				.tallerId("t-2").estado("PROGRAMADA").build()));
+
+		assertThatThrownBy(() -> service.aprobar("c-2"))
+				.isInstanceOf(ApiException.class)
+				.satisfies(e -> assertEstado(e, HttpStatus.FORBIDDEN));
+		verify(citaRepository, never()).save(any(Cita.class));
+	}
+
+	@Test
+	void tecnicoSoloVeCitasDeSuTaller() {
+		List<Cita> propias = List.of(citaPersistida("PROGRAMADA"));
+		when(usuarioRepository.findByEmail(EMAIL)).thenReturn(Optional.of(Usuario.builder()
+				.id("tec-1").email(EMAIL).rol("tecnico").tallerId(TALLER_ID).build()));
+		when(citaRepository.findByTallerId(TALLER_ID)).thenReturn(propias);
+
+		assertThat(service.getAll(null, EMAIL, "tecnico")).containsExactlyElementsOf(propias);
+		verify(citaRepository).findByTallerId(TALLER_ID);
+		verify(citaRepository, never()).findAll();
+	}
+
+	@Test
+	void tecnicoNoLeeCitaDeOtroTaller() {
+		autenticarComo(EMAIL, "tecnico");
+		when(usuarioRepository.findByEmail(EMAIL)).thenReturn(Optional.of(Usuario.builder()
+				.id("tec-1").email(EMAIL).rol("tecnico").tallerId(TALLER_ID).build()));
+		when(citaRepository.findById("c-2")).thenReturn(Optional.of(Cita.builder().id("c-2")
+				.tallerId("t-2").estado("PROGRAMADA").build()));
+
+		assertThatThrownBy(() -> service.getById("c-2", EMAIL, "tecnico"))
+				.isInstanceOf(ApiException.class)
+				.satisfies(e -> assertEstado(e, HttpStatus.FORBIDDEN));
+	}
+
+	@Test
+	void getByIdExponeEstadoOrdenAsignadaTrasConvertir() {
+		Cita cita = citaPersistida("CONVERTIDA");
+		when(usuarioRepository.findByEmail(EMAIL))
+				.thenReturn(Optional.of(Usuario.builder().id("a-1").email(EMAIL).rol("admin").build()));
+		when(citaRepository.findById("c-1")).thenReturn(Optional.of(cita));
+		when(ordenRepository.findByCitaIdIn(any()))
+				.thenReturn(List.of(Orden.builder().id("o-1").citaId("c-1").estado("ASIGNADA").build()));
+
+		Cita resultado = service.getById("c-1", EMAIL, "admin");
+
+		assertThat(resultado.getEstadoOrden()).isEqualTo("ASIGNADA");
+		assertThat(resultado.getOrdenId()).isEqualTo("o-1");
+	}
+
+	@Test
+	void getByIdExponeEstadoOrdenFinalizadaTrasCerrar() {
+		Cita cita = citaPersistida("CONVERTIDA");
+		when(usuarioRepository.findByEmail(EMAIL))
+				.thenReturn(Optional.of(Usuario.builder().id("a-1").email(EMAIL).rol("admin").build()));
+		when(citaRepository.findById("c-1")).thenReturn(Optional.of(cita));
+		when(ordenRepository.findByCitaIdIn(any()))
+				.thenReturn(List.of(Orden.builder().id("o-1").citaId("c-1").estado("FINALIZADA").build()));
+
+		assertThat(service.getById("c-1", EMAIL, "admin").getEstadoOrden()).isEqualTo("FINALIZADA");
+	}
+
+	@Test
+	void getByIdExponeLaFotoDelCliente() {
+		Cita cita = citaPersistida("PROGRAMADA");
+		when(usuarioRepository.findByEmail(EMAIL)).thenReturn(
+				Optional.of(Usuario.builder().id("a-1").email(EMAIL).rol("admin").build()));
+		when(citaRepository.findById("c-1")).thenReturn(Optional.of(cita));
+		when(ordenRepository.findByCitaIdIn(any())).thenReturn(List.of());
+		when(usuarioRepository.findAllById(any())).thenReturn(
+				List.of(Usuario.builder().id(USUARIO_ID).fotoUrl("https://img/ana.jpg").build()));
+
+		assertThat(service.getById("c-1", EMAIL, "admin").getClienteFotoUrl())
+				.isEqualTo("https://img/ana.jpg");
+		verify(usuarioRepository).findAllById(any());
+	}
+
+	@Test
+	void getAllDejaClienteFotoUrlNuloSiElClienteNoTieneFoto() {
+		Cita cita = citaPersistida("PROGRAMADA");
+		when(usuarioRepository.findByEmail(EMAIL)).thenReturn(
+				Optional.of(Usuario.builder().id("a-1").email(EMAIL).rol("admin").build()));
+		when(citaRepository.findAll()).thenReturn(List.of(cita));
+		when(ordenRepository.findByCitaIdIn(any())).thenReturn(List.of());
+		when(usuarioRepository.findAllById(any()))
+				.thenReturn(List.of(Usuario.builder().id(USUARIO_ID).build()));
+
+		assertThat(service.getAll(null, EMAIL, "admin").get(0).getClienteFotoUrl()).isNull();
+	}
+
+	private void stubUsuarioVehiculo() {		when(usuarioRepository.findByEmail(EMAIL)).thenReturn(Optional.of(usuario()));
 		when(vehiculoRepository.findById(VEHICULO_ID))
 				.thenReturn(Optional.of(vehiculo(USUARIO_ID)));
 	}

@@ -129,4 +129,38 @@ class FotoCatalogoTest {
 				.satisfies(e -> assertThat(((ApiException) e).getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
 		verify(servicioRepository, never()).save(any());
 	}
+
+	@Test
+	void tallerAceptaHeic() {
+		Taller taller = Taller.builder().id(ID).nombre("Taller").build();
+		MockMultipartFile file = archivo("image/heic", 1024);
+		when(tallerRepository.findById(ID)).thenReturn(Optional.of(taller));
+		when(cloudinaryService.upload(any(MultipartFile.class), eq("pits360/talleres")))
+				.thenReturn(Map.of("secure_url", URL_FOTO));
+		when(tallerRepository.save(any(Taller.class))).thenAnswer(inv -> inv.getArgument(0));
+
+		assertThat(talleresServices.subirFoto(ID, file).getFotoUrl()).isEqualTo(URL_FOTO);
+	}
+
+	@Test
+	void servicioAceptaHeic() {
+		Servicio servicio = Servicio.builder().id(ID).nombre("Cambio de aceite").build();
+		MockMultipartFile file = archivo("image/heic", 1024);
+		when(servicioRepository.findById(ID)).thenReturn(Optional.of(servicio));
+		when(cloudinaryService.upload(any(MultipartFile.class), eq("pits360/servicios")))
+				.thenReturn(Map.of("secure_url", URL_FOTO));
+		when(servicioRepository.save(any(Servicio.class))).thenAnswer(inv -> inv.getArgument(0));
+
+		assertThat(serviciosServices.subirFoto(ID, file).getFotoUrl()).isEqualTo(URL_FOTO);
+	}
+
+	@Test
+	void servicioContentTypeGifDevuelve400() {
+		MockMultipartFile file = archivo("image/gif", 1024);
+
+		assertThatThrownBy(() -> serviciosServices.subirFoto(ID, file))
+				.isInstanceOf(ApiException.class)
+				.satisfies(e -> assertThat(((ApiException) e).getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+		verify(cloudinaryService, never()).upload(any(), any());
+	}
 }

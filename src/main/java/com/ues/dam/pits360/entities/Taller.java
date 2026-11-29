@@ -78,4 +78,8 @@ public class Taller {
 	@Column(nullable = false)
 	@Builder.Default
 	private Boolean activo = Boolean.TRUE;
+
+	/** Taller padre en la jerarquía de sucursales; {@code null} = taller raíz. */
+	@Column(name = "parent_id", length = 255)
+	private String parentId;
 }

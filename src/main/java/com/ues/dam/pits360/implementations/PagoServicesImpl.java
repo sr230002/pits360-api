@@ -9,6 +9,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.ues.dam.pits360.configs.AdminScope;
 import com.ues.dam.pits360.dtos.PagoRequest;
 import com.ues.dam.pits360.entities.Orden;
 import com.ues.dam.pits360.entities.OrdenEvento;
@@ -50,6 +51,7 @@ public class PagoServicesImpl implements PagoServices {
 		}
 		Orden orden = findOrdenParaCobro(ordenId);
 		Usuario admin = usuarioAutenticado(emailAdmin);
+		exigirTaller(admin, orden);
 		if (!TERMINADA.equals(orden.getEstado())) {
 			throw new ApiException(HttpStatus.CONFLICT,
 					"La orden no está TERMINADA: " + orden.getEstado());
@@ -96,6 +98,7 @@ public class PagoServicesImpl implements PagoServices {
 	public Orden cerrar(String ordenId, String emailAdmin) {
 		Orden orden = findOrdenParaCobro(ordenId);
 		Usuario admin = usuarioAutenticado(emailAdmin);
+		exigirTaller(admin, orden);
 		if (!PAGADA.equals(orden.getEstado())) {
 			throw new ApiException(HttpStatus.CONFLICT,
 					"La orden no está PAGADA: " + orden.getEstado());
@@ -125,6 +128,13 @@ public class PagoServicesImpl implements PagoServices {
 		return ordenRepository.findByIdForUpdate(id)
 				.orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND,
 						"Orden no encontrada: " + id));
+	}
+
+	/** 403 si el admin está scoped y la orden es de otro taller. */
+	private void exigirTaller(Usuario admin, Orden orden) {
+		if (!AdminScope.permite(AdminScope.tallerDelAdmin(admin), orden.getTallerId())) {
+			throw new ApiException(HttpStatus.FORBIDDEN, "No tienes permisos para este recurso");
+		}
 	}
 
 	private Usuario usuarioAutenticado(String email) {
