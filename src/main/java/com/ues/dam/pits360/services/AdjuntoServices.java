@@ -33,17 +33,20 @@ public interface AdjuntoServices {
 	Adjunto subir(MultipartFile file, String categoria, String usuarioId,
 			String vehiculoId, String ordenId, String descripcion);
 
-	/** Adjuntos de un vehículo (máximo 1 en reemplazo). */
+	/** Adjuntos de un vehículo: solo su dueño o un admin; 404 si no existe. */
 	List<Adjunto> listarPorVehiculo(String vehiculoId);
 
-	/** Filas de la pivote de una orden con su adjunto cargado en memoria. */
+	/** Filas de la pivote de una orden: dueño, técnico asignado o admin. */
 	List<OrdenAdjunto> listarPorOrden(String ordenId);
 
 	/**
 	 * Borra el adjunto: fila + pivote + recurso en Cloudinary, @Transactional.
+	 * Hereda el permiso de su vehículo u orden padre (en la orden solo el
+	 * cliente dueño, no el técnico asignado); sin padre, solo admin.
 	 *
 	 * @return un mapa con {@code adjuntoId} y {@code eliminado = true}
-	 * @throws com.ues.dam.pits360.exceptions.ApiException 404 si no existe
+	 * @throws com.ues.dam.pits360.exceptions.ApiException 404 si no existe y 403
+	 *         si el usuario no es el dueño ni admin
 	 */
 	Map<String, Object> eliminar(String adjuntoId);
 }

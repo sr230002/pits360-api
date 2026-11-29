@@ -51,4 +51,21 @@ public class Servicio {
 	@NotNull(groups = {OnCreate.class, OnUpdate.class}, message = "La duración es obligatoria")
 	@Min(value = 0, groups = {OnCreate.class, OnUpdate.class})
 	private Integer duracion;
+
+	/** Taller que ofrece el servicio; opcional mientras haya filas legacy. */
+	@Column(name = "taller_id", length = 36)
+	private String tallerId;
+
+	/** URL de la foto del servicio (Cloudinary); opcional. */
+	@Column(name = "foto_url", length = 512)
+	private String fotoUrl;
+
+	/** Categoría del servicio; la usa el filtro del directorio. */
+	@Column(length = 80)
+	private String categoria;
+
+	/** Marca de visible en el catálogo; por defecto activo. */
+	@Column(nullable = false)
+	@Builder.Default
+	private Boolean activo = Boolean.TRUE;
 }

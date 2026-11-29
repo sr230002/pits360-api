@@ -7,6 +7,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
@@ -40,6 +41,16 @@ public class GlobalExceptionHandler {
 	public ResponseEntity<ApiResponse<Object>> handleApi(ApiException e) {
 		log.debug("Excepción de API ({}): {}", e.getStatus(), e.getMessage());
 		return HandlerResponse.error(e.getStatus(), msj(e.getMessage()));
+	}
+
+	/**
+	 * {@code @PreAuthorize} rechaza con {@code AccessDeniedException}: 403 con el
+	 * envelope. Sin este handler lo atraparía el genérico y saldría un 500.
+	 */
+	@ExceptionHandler(AccessDeniedException.class)
+	public ResponseEntity<ApiResponse<Object>> handleAccessDenied(AccessDeniedException e) {
+		log.debug("Acceso denegado: {}", e.getMessage());
+		return HandlerResponse.error(HttpStatus.FORBIDDEN, "No tienes permisos para este recurso");
 	}
 
 	/** Fallos de {@code @Valid} sobre el cuerpo de la petición. */

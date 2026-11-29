@@ -53,4 +53,23 @@ public class Vehiculo {
 	@NotNull(groups = {OnCreate.class, OnUpdate.class}, message = "El kilometraje es obligatorio")
 	@Min(value = 0, groups = {OnCreate.class, OnUpdate.class})
 	private Integer kilometraje;
+
+	/**
+	 * Combustible opcional en mayúsculas: {@code GASOLINA}, {@code DIESEL},
+	 * {@code ELECTRICO} o {@code HIBRIDO}. Nulo en filas legacy; el servicio
+	 * normaliza y valida la entrada.
+	 */
+	@Column(length = 20)
+	private String combustible;
+
+	/**
+	 * VIN opcional ISO 3779: 17 alfanuméricos sin {@code I}, {@code O} ni
+	 * {@code Q}. Nulo en filas legacy; el servicio normaliza y valida la entrada.
+	 */
+	@Column(length = 17)
+	private String vin;
+
+	/** Dueño del vehículo; opcional mientras haya filas legacy. */
+	@Column(name = "usuario_id", length = 36)
+	private String usuarioId;
 }

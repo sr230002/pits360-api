@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.ues.dam.pits360.dtos.ApiResponse;
 import com.ues.dam.pits360.dtos.AuthResponse;
+import com.ues.dam.pits360.dtos.ForgotPasswordRequest;
 import com.ues.dam.pits360.dtos.LoginRequest;
 import com.ues.dam.pits360.dtos.RegisterDTO;
 import com.ues.dam.pits360.exceptions.ApiException;
@@ -73,6 +74,18 @@ public class AuthController {
 	public ResponseEntity<ApiResponse<String>> logout(
 			@RequestHeader(value = "Authorization", required = false) String authorization) {
 		return HandlerResponse.ok(authServices.logout(bearer(authorization)), "Sesión cerrada");
+	}
+
+	/**
+	 * Respuesta genérica (200) exista o no la cuenta: nunca devuelve la clave
+	 * temporal y no permite enumerar correos.
+	 */
+	@PostMapping("/forgot-password")
+	public ResponseEntity<ApiResponse<Map<String, Object>>> forgotPassword(
+			@Valid @RequestBody ForgotPasswordRequest request) {
+		authServices.solicitarReset(request.getEmail());
+		return HandlerResponse.ok(Map.of(),
+				"Si el correo existe, recibirás instrucciones para restablecer tu contraseña");
 	}
 
 	/** Email que el JwtFilter dejó en el SecurityContextHolder; 401 si no hay. */

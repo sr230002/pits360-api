@@ -3,6 +3,13 @@ spring:
     import: optional:file:./.env[.properties]
   application:
     name: dam235-pits360-api
+  output:
+    ansi:
+      enabled: always
+  devtools:
+    restart:
+      enabled: true
+      additional-paths: src/main/java,src/main/resources
   datasource:
     url: ${SPRING_DATASOURCE_URL}
     username: ${SPRING_DATASOURCE_USERNAME}
@@ -33,3 +40,16 @@ app:
   jwt:
     secret: ${JWT_SECRET}
     expiration-ms: 1800000
+logging:
+  charset:
+    console: UTF-8
+  pattern:
+    console: "%clr([PITS360-API]%d{yyyy-MM-dd HH:mm:ss.SSS}-[%-5level]-[%thread]-[%logger{36}]>>[%msg]%n){fatal=red,error=red,warn=yellow,info=green,debug=cyan,trace=magenta}"
+  level:
+    root: INFO
+    com.ues.dam: INFO
+    org.springframework.security: WARN
+    org.springframework.web: WARN
+    org.springframework.boot.StartupInfoLogger: INFO
+    org.springframework.boot.tomcat.TomcatWebServer: INFO
+    com.zaxxer.hikari: WARN

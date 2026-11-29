@@ -14,15 +14,15 @@ import com.ues.dam.pits360.entities.Orden;
  */
 public interface OrdenesServices {
 
-	/** Lista todas las órdenes; si no hay, devuelve lista vacía (HTTP 200 con {@code []}). */
-	List<Orden> getAll();
+	/** Lista las órdenes visibles para el usuario autenticado según su rol. */
+	List<Orden> getAll(String email, String rol);
 
 	/**
 	 * Busca una orden por su id.
 	 *
-	 * @throws com.ues.dam.pits360.exceptions.ApiException 404 si no existe
+	 * @throws com.ues.dam.pits360.exceptions.ApiException 404 si no existe, 403 si no es visible para el rol
 	 */
-	Orden getById(String id);
+	Orden getById(String id, String email, String rol);
 
 	/**
 	 * Crea una orden y devuelve la entidad con el id UUID generado por el
@@ -31,7 +31,8 @@ public interface OrdenesServices {
 	Orden create(Orden orden);
 
 	/**
-	 * Actualiza una orden existente.
+	 * Actualiza una orden existente. {@code estado} y {@code avance} se ignoran:
+	 * solo los mueve el workflow (avance, pago y cierre).
 	 *
 	 * @param id id del path (manda siempre sobre el del body)
 	 * @throws com.ues.dam.pits360.exceptions.ApiException 404 si no existe
@@ -45,9 +46,9 @@ public interface OrdenesServices {
 	 */
 	void delete(String id);
 
-	/** Lista las órdenes de un vehículo (HTTP 200 con {@code []} si no hay). */
-	List<Orden> getByVehiculo(String vehiculoId);
+	/** Lista las órdenes de un vehículo: el cliente solo si el vehículo es suyo. */
+	List<Orden> getByVehiculo(String vehiculoId, String email, String rol);
 
-	/** Lista las órdenes asignadas a un técnico (HTTP 200 con {@code []} si no hay). */
-	List<Orden> getByTecnico(String tecnicoId);
+	/** Lista las órdenes asignadas a un técnico: el técnico solo las suyas. */
+	List<Orden> getByTecnico(String tecnicoId, String email, String rol);
 }
