@@ -45,7 +45,10 @@ public class TalleresServicesImpl implements TalleresServices {
 	@Override
 	@Transactional(readOnly = true)
 	public List<Taller> getAll() {
-		return tallerRepository.findAll();
+		// Admin de sucursal: solo su taller. Cliente/técnico y admin global: todo.
+		return AdminScope.tallerDelAdminAutenticado(usuarioRepository)
+				.map(tallerId -> tallerRepository.findAllById(List.of(tallerId)))
+				.orElseGet(tallerRepository::findAll);
 	}
 
 	@Override

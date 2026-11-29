@@ -110,6 +110,34 @@ class TalleresServicesImplTest {
 		assertThat(service.getAll()).containsExactlyElementsOf(todos);
 	}
 
+	@Test
+	void adminConTallerListaSoloSuTaller() {
+		autenticarAdmin(TALLER_ID);
+		when(tallerRepository.findAllById(List.of(TALLER_ID))).thenReturn(List.of(taller(TALLER_ID)));
+
+		assertThat(service.getAll()).extracting(Taller::getId).containsExactly(TALLER_ID);
+		verify(tallerRepository, never()).findAll();
+	}
+
+	@Test
+	void superAdminListaTodosLosTalleres() {
+		autenticarSuperAdmin();
+		List<Taller> todos = List.of(taller(TALLER_ID), taller("t-2"));
+		when(tallerRepository.findAll()).thenReturn(todos);
+
+		assertThat(service.getAll()).containsExactlyElementsOf(todos);
+	}
+
+	@Test
+	void tecnicoListaTodosLosTalleres() {
+		SecurityContextHolder.getContext().setAuthentication(
+				new UsernamePasswordAuthenticationToken(EMAIL, null, RoleAuthorities.desde("tecnico")));
+		List<Taller> todos = List.of(taller(TALLER_ID), taller("t-2"));
+		when(tallerRepository.findAll()).thenReturn(todos);
+
+		assertThat(service.getAll()).containsExactlyElementsOf(todos);
+	}
+
 	/** El JwtFilter deja el email y las authorities del super_admin en el contexto. */
 	private void autenticarSuperAdmin() {
 		SecurityContextHolder.getContext().setAuthentication(

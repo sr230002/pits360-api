@@ -14,4 +14,7 @@ public interface ServicioRepository extends JpaRepository<Servicio, String> {
 
 	/** Lista los servicios vigentes del taller. */
 	List<Servicio> findByTallerIdAndActivoTrue(String tallerId);
+
+	/** Todos los servicios del taller, activos o no (vista del admin scoped). */
+	List<Servicio> findByTallerId(String tallerId);
 }

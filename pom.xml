@@ -83,6 +83,8 @@
 	</dependencies>
 
 	<build>
+		<!-- Nombre fijo del entregable: target/pits360-api.jar (sin versión ni SNAPSHOT). -->
+		<finalName>pits360-api</finalName>
 		<plugins>
 			<plugin>
 				<groupId>org.springframework.boot</groupId>
@@ -95,6 +97,26 @@
 						</exclude>
 					</excludes>
 				</configuration>
+			</plugin>
+			<!-- Spring Boot deja un .jar.original en el repackage; se borra para entregar un solo artefacto. -->
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-antrun-plugin</artifactId>
+				<version>3.1.0</version>
+				<executions>
+					<execution>
+						<id>borrar-jar-original</id>
+						<phase>package</phase>
+						<goals>
+							<goal>run</goal>
+						</goals>
+						<configuration>
+							<target>
+								<delete file="${project.build.directory}/${project.build.finalName}.jar.original" quiet="true" />
+							</target>
+						</configuration>
+					</execution>
+				</executions>
 			</plugin>
 		</plugins>
 	</build>

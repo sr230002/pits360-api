@@ -9,9 +9,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import com.ues.dam.pits360.configs.AdminScope;
 import com.ues.dam.pits360.entities.Servicio;
 import com.ues.dam.pits360.exceptions.ApiException;
 import com.ues.dam.pits360.repositories.ServicioRepository;
+import com.ues.dam.pits360.repositories.UsuarioRepository;
 import com.ues.dam.pits360.services.ServiciosServices;
 import com.ues.dam.pits360.utilities.CloudinaryService;
 
@@ -36,12 +38,16 @@ public class ServiciosServicesImpl implements ServiciosServices {
 	private static final String CARPETA_FOTOS = "pits360/servicios";
 
 	private final ServicioRepository servicioRepository;
+	private final UsuarioRepository usuarioRepository;
 	private final CloudinaryService cloudinaryService;
 
 	@Override
 	@Transactional(readOnly = true)
 	public List<Servicio> getAll() {
-		return servicioRepository.findAll();
+		// Admin de sucursal: solo los servicios de su taller. El resto ve todo.
+		return AdminScope.tallerDelAdminAutenticado(usuarioRepository)
+				.map(servicioRepository::findByTallerId)
+				.orElseGet(servicioRepository::findAll);
 	}
 
 	@Override

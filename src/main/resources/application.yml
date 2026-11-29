@@ -32,7 +32,8 @@ cloudinary:
   api-secret: ${CLOUDINARY_API_SECRET}
 
 server:
-  port: 8080
+  # En Elastic Beanstalk la plataforma expone PORT (5000); en local usa 8080.
+  port: ${PORT:8080}
   servlet:
     context-path: /api
 
